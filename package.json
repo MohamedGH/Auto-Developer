@@ -1,0 +1,15 @@
+{
+  "name": "auto-developer-windows",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sequential ChatGPT browser automation for code-improvement prompt queues",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "check": "node --check src/server.js && node --check src/automation.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "playwright": "^1.51.0"
+  }
+}

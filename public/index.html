@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Auto Developer</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div><div class="eyebrow">WINDOWS · CHATGPT BROWSER AUTOMATION</div><h1>Auto Developer</h1><p>Sequential code-improvement prompt runner</p></div>
+    <div class="status-pill" id="status">IDLE</div>
+  </header>
+  <main>
+    <section class="grid">
+      <article class="panel main-panel">
+        <div class="section-head"><div><h2>Prompt queue</h2><p>One prompt is sent only after the previous answer is complete.</p></div><div class="count" id="queueCount">0 prompts</div></div>
+        <textarea id="prompts" spellcheck="false" placeholder="One improvement instruction per block. Separate prompts with a line containing ---&#10;&#10;Analyze the repository and identify the highest-impact issues.&#10;---&#10;Improve the architecture and maintainability.&#10;---&#10;Improve the mobile UX and accessibility."></textarea>
+        <div class="row actions">
+          <button class="secondary" id="exampleBtn">Load example queue</button>
+          <button class="secondary" id?saveBtn">Load queue</button>
+          <span class="spacer"></span>
+          <button class="primary" id="startBtn">Start automation</button>
+        </div>
+        <div class="row controls">
+          <button class="secondary" id="pauseBtn">Pause</button>
+          <button class="secondary" id="resumeBtn">Resume</button>
+          <button class="danger" id="stopBtn">Stop</button>
+          <button class="secondary" id="retryBtn">Retry failed prompt</button>
+        </div>
+        <div class="notice"><strong>Before starting:</strong> sign in to ChatGPT in the opened browser window. Navigate to the conversation you want to use. The runner does not create Git commits or push code: it only sends prompts and records responses.</div>
+      </article>
+      <aside class="panel">
+        <h2>Run overview</h2>
+        <div class="big-number" id="progress">0 / 0</div><div class="muted">completed prompts</div>
+        <div class="progress"><div id="progressBar"></div></div>
+        <div class="stat"><span>Current instruction</span><strong id="current">—</strong></div>
+        <div class="stat"><span>Last error</span><strong id="error">—</strong></div>
+        <div class="stat"><span>Started</span><strong id="started">—</strong></div>
+        <hr>
+        <h2>Safety & timing</h2>
+        <label>Response timeout (minutes)<input id="timeout" type="number" min="1" max="30" value="5"></label>
+        <label>Delay between prompts (seconds)<input id="delay" type="number" min="0" max="60" value="2.5" step="0.5"></label>
+        <button class="secondary full" id="settingsBtn">Save settings</button>
+      </aside>
+    </section>
+    <section class="panel">
+      <div class="section-head"><div><h2>Execution history</h2><p>Responses and failures are stored locally in data/history.jsonl`.</p></div><button class="secondary" id="refreshBtn">Refresh</button></div>
+      <div id="history" class="history"><div class="muted">No activity yet.</div></div>
+    </section>
+    <footer>Runs locally at 127.0.0.1 · Browser profile is stored in ./browser-profile · Do not share this folder.</footer>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>
