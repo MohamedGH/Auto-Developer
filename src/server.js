@@ -110,4 +110,43 @@ app.post("/api/start", async (_req, res) => {
 });
 
 app.post("/api/pause", (_req, res) => {
-  if (!runner || state.status !== "running") return res.status(409).json( { error#¢$æò7F—fR'VâFòW6Râ"Ò“°¢'VææW"çW6R‚“°¢7FFRç7FGW2Ò'W6VB#°¢W'6—7B‚“°¢Æör‡²G—S¢'W6VB"Ò“°¢&W2æ§6öâ‚V&Æ–57FFR‚’“°§Ò“°¦ç÷7B‚"ö’÷&W7VÖR"Â…÷&WÂ&W2’Óâ°¢–b‚'VææW"ÇÂ7FFRç7FGW2ÓÒ'W6VB"’&WGW&â&W2ç7FGW2ƒC’’æ§6öâ‡²W'&÷#¢$æòW6VB'Vââ"Ò“°¢'VææW"ç&W7VÖR‚“°¢7FFRç7FGW2Ò''Vææ–ær#°¢W'6—7B‚“°¢Æör‡²G—S¢'&W7VÖVB"Ò“°¢&W2æ§6öâ‡V&Æ–57FFR‚’“°§Ò“°¦ç÷7B‚"ö’÷7F÷"Â…÷&WÂ&W2’Óâ°¢–b‡'VææW"’'VææW"ç7F÷‚“°¢7FFRç7FGW2Ò'7F÷VB#°¢7FFRæf–æ—6†VDBÒæWrFFR‚’çFô•4õ7G&–ær‚“°¢W'6—7B‚“°¢Æör‡²G—S¢'7F÷VB"Ò“°¢&W2æ§6öâ‡V&Æ–57FFR‚’“°§Ò“°¦ç÷7B‚"ö’÷&WG'’"Â…÷&WÂ&W2’Óâ°¢–b…²''Vææ–ær"Â'W6VB%Òæ–æ6ÇVFW2‡7FFRç7FGW2’’&WGW&â&W2ç7FGW2ƒC’’æ§6öâ‚²W'&÷#¢%7F÷F†R'Vâ&Vf÷&R&WG'––ærâ"Ò“°¢6öç7B—FVÒÒ7FFRçVWVRæf–æB‡Óâç7FGW2ÓÓÒ&W'&÷""“°¢–b‚—FVÒ’&WGW&â&W2ç7FGW2ƒCB’æ§6öâ‚²W'&÷#¢$æòf–ÆVB&ö×BFò&WG'’â"Ò“°¢—FVÒç7FGW2Ò'VæF–ær#°¢—FVÒæW'&÷"ÒçVÆÃ°¢—FVÒç&W7öç6RÒ"#°¢7FFRæ7W'&VçD–æFW‚Ò—FVÒæ–æFWƒ°¢7FFRæÆ7DW'&÷"ÒçVÆÃ°¢W'6—7B‚“°¢&W2æ§6öâ‡V&Æ–57FFR‚’“°§Ò“° ¦æÆ—7FVâ…õ%BÂ„õ5BÂ‚’Óâ°¢6öç6öÆRæÆör†WFòFWfVÆ÷W"—2'Vææ–ærB‡GG¢òòG´„õ5GÓ¢Gµõ%GÖ“°¢6öç6öÆRæÆör‚$¶VWF†—2FW&Ö–æÂ÷Vâv†–ÆRWFöÖF–öâ—2'Vææ–ærâ"“°§Ò“° 
+  if (!runner || state.status !== "running") return res.status(409).json({ error: "No active run to pause." });
+  runner.pause();
+  state.status = "paused";
+  persist();
+  log({ type: "paused" });
+  res.json(publicState());
+});
+app.post("/api/resume", (_req, res) => {
+  if (!runner || state.status !== "paused") return res.status(409).json({ error: "No paused run." });
+  runner.resume();
+  state.status = "running";
+  persist();
+  log({ type: "resumed" });
+  res.json(publicState());
+});
+app.post("/api/stop", (_req, res) => {
+  if (runner) runner.stop();
+  state.status = "stopped";
+  state.finishedAt = new Date().toISOString();
+  persist();
+  log({ type: "stopped" });
+  res.json(publicState());
+});
+app.post("/api/retry", (_req, res) => {
+  if (["running", "paused"].includes(state.status)) return res.status(409).json({ error: "Stop the run before retrying." });
+  const item = state.queue.find(p => p.status === "error");
+  if (!item) return res.status(404).json({ error: "No failed prompt to retry." });
+  item.status = "pending";
+  item.error = null;
+  item.response = "";
+  state.currentIndex = item.index;
+  state.lastError = null;
+  persist();
+  res.json(publicState());
+});
+
+app.listen(PORT, HOST, () => {
+  console.log("Auto Developer is running at http://" + HOST + ":" + PORT);
+  console.log("Keep this terminal open while automation is running.");
+});
