@@ -1,66 +1,81 @@
 # Auto Developer — Windows
 
-A local Windows application that sends a queue of improvement instructions to an already-authenticated ChatGPT browser session, waits for each answer to finish, records it, and then sends the next instruction.
+Auto Developer runs a sequential queue of improvement instructions in a normal, visible ChatGPT browser session. It waits for a new assistant response to stop changing before it sends the next instruction.
 
 ## Requirements
 
-- Windows 10/11
+- Windows 10 or 11
 - Node.js 20 LTS or newer
-- An ordinary ChatGPT account and access to chatgpt.com
-- Internet connection
+- An ordinary ChatGPT account
+- Internet access
 
-## Install
+## Install and start
 
-Open PowerShell in this project folder and run each command as a single line:
+Run each command as a separate line in PowerShell, from the project directory:
 
-```powershell
+\`\`\`powershell
 npm install
 npx playwright install chromium
 npm run check
 npm start
-```
+\`\`\`
 
-Open `http://127.0.0.1:3210` in your browser.
+Open [http://127.0.0.1:3210](http://127.0.0.1:3210).
 
-## First run
+## Recommended workflow
 
-1. Paste improvement instructions into the queue. Separate prompts with a line containing exactly `---`.
+1. Paste your prompts into the queue editor. Separate each prompt with a line containing exactly \`---\`.
 2. Click **Load queue**.
-3. Click **Start automation**.
-4. A Chromium window opens. Sign in to ChatGPT normally if needed.
-5. Navigate to the conversation where you want the work to continue.
-6. Keep the browser and the terminal open. The runner submits one prompt at a time.
-7. Monitor status and history in the dashboard.
+3. Click **Open ChatGPT**. Chromium opens with a persistent local profile.
+4. Sign in manually if required. Do not automate or bypass login, CAPTCHA, or account-security checks.
+5. In the ChatGPT browser, open the conversation where you want the work to continue. You can also use a new chat.
+6. Return to the Auto Developer dashboard and click **Start queue**.
+7. Monitor the current step, response, history, and errors. Pause, resume, stop, or retry as required.
 
-The first run may take up to three minutes to allow manual sign-in. The browser profile is persisted in `browser-profile`, so subsequent runs should retain the session unless ChatGPT requires reauthentication.
+The browser is opened separately from the queue. This allows you to choose the target conversation before any prompt is sent.
 
-## Example prompt queue
+## Prompt queue format
 
-The dashboard includes a sample queue. Customize it to your repository and workflow. Useful prompts should tell ChatGPT which repository is in scope, what constraints apply, and what counts as completion.
+A line containing three hyphens separates prompts:
 
-## Data
+\`\`\`text
+Inspect the repository and identify the most important improvements.
+---
+Implement the highest-priority improvement and add regression tests.
+---
+Improve the main user workflow and responsive behavior.
+---
+Run tests and fix regressions.
+\`\`\`
 
-- `data/state.json`: current queue and progress
-- `data/history.jsonl`: append-only event and response history
-- `browser-profile/`: persistent Chromium profile and login session
+Limits: 200 prompts per queue; 30,000 characters per prompt.
 
-Do not publish or share `browser-profile`; it may contain authenticated session data.
+## Reliability and recovery
 
-## Important limitations
+- The queue and settings are stored in \`data/state.json\`.
+- Execution events and assistant responses are appended to \`data/history.jsonl\`.
+- The browser profile is stored in \`browser-profile/\`.
+- If the application exits while a prompt is running, it marks that prompt as interrupted and requires manual review. It does **not** automatically re-send the prompt, because the message may already have reached ChatGPT.
+- Before retrying an interrupted or timed-out prompt, inspect the ChatGPT conversation to avoid duplicate work.
+- The response detector checks for a new assistant message and stable text over multiple polling intervals. ChatGPT's website markup can change, so the first live run should be supervised.
+- The app does not directly edit local repository files, execute project tests, or push Git commits. It automates the prompt-and-response stage only.
 
-- This uses the ChatGPT website UI, not an official API. ChatGPT may change its markup; if so, selectors in `src/automation.js` may need updating.
-- The runner checks for the stop-generation control and stable assistant output. UI-only detection cannot guarantee perfect completion detection in every ChatGPT experiment or browser version. Inspect the first run.
-- Keep one Auto Developer instance active. Do not manually send messages in the same conversation while the queue is running.
-- A failed or timed-out prompt is marked as failed and the queue stops. Inspect the ChatGPT tab, then use **Retry failed prompt** and **Start automation**.
-- This app does not directly edit files, run repository tests, or commit/push to GitHub. It automates the prompt-and-response stage only.
-- Follow the terms and usage limits of the services you use. Do not use this tool to bypass account protections or automate CAPTCHA.
+## Security notes
+
+- The server binds to \`127.0.0.1\`, not to the local network.
+- All API endpoints except the initial state bootstrap require a random per-process token obtained by the same-origin dashboard.
+- The browser profile can contain an authenticated ChatGPT session. Never commit, upload, or share \`browser-profile/\`.
+- Do not share \`data/\`; it can contain prompts and assistant responses.
+- Keep the terminal open while the application is running.
 
 ## Troubleshooting
 
-**Composer not found:** Confirm you are signed in and the ChatGPT page has loaded. Check whether ChatGPT changed its composer markup.
+**ChatGPT composer not found:** Confirm the browser finished loading and you signed in normally. If ChatGPT changed its interface, the selectors in \`src/automation.js\` may need updating.
 
-**Prompt sent but no completion detected:** Increase the timeout in the dashboard. Inspect the browser tab; a network interruption or confirmation dialog may have blocked the response.
+**Browser profile is already in use:** Close the other Auto Developer Chromium window and try again.
 
-**Browser fails to launch:** Run `npx playwright install chromium` again and check that another process is not locking `browser-profile`.
+**Response timeout:** Inspect the conversation first. A timeout does not prove that the prompt was not sent. Increase the timeout if the response is normally long.
 
-**Port already in use:** In PowerShell, use `$env:PORT=3211; npm start`, then open `http://127.0.0.1:3211`.
+**Port 3210 is already in use:** In PowerShell, run \`$env:PORT=3211; npm start\`, then open \`http://127.0.0.1:3211\`.
+
+**Application restarts during a run:** Reload the dashboard, inspect the marked failed step in ChatGPT, and retry only after confirming whether it was already handled.

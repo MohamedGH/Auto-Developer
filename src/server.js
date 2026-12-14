@@ -8,145 +8,343 @@ const app = express();
 const PORT = Number(process.env.PORT || 3210);
 const HOST = "127.0.0.1";
 const DATA_DIR = path.join(__dirname, "..", "data");
+const STATE_FILE = path.join(DATA_DIR, "state.json");
+const HISTORY_FILE = path.join(DATA_DIR, "history.jsonl");
+const DEFAULT_SETTINGS = {
+  responseTimeoutMs: 300000,
+  stableChecks: 4,
+  stableIntervalMs: 1500,
+  betweenPromptsMs: 2500
+};
+
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
-app.use(express.json({ limit: "1mb" }));
-app.use(express.static(path.join(__dirname, "..", "public")));
+function defaultState() {
+  return {
+    status: "idle",
+    browserStatus: "closed",
+    queue: [],
+    currentIndex: 0,
+    currentPrompt: null,
+    completed: 0,
+    lastError: null,
+    startedAt: null,
+    finishedAt: null,
+    settings: { ...DEFAULT_SETTINGS }
+  };
+}
 
-const stateFile = path.join(DATA_DIR, "state.json");
-const logFile = path.join(DATA_DIR, "history.jsonl");
-let state = {
-  status: "idle",
-  queue: [],
-  currentIndex: 0,
-  currentPrompt: null,
-  completed: 0,
-  lastError: null,
-  startedAt: null,
-  finishedAt: null,
-  settings: { responseTimeoutMs: 300000, stableChecks: 4, stableIntervalMs: 1500, betweenPromptsMs: 2500 }
-};
+function loadState() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+    const loaded = {
+      ...defaultState(),
+      ...saved,
+      settings: { ...DEFAULT_SETTINGS, ...(saved.settings || {}) },
+      queue: Array.isArray(saved.queue) ? saved.queue : []
+    };
+
+    loaded.browserStatus = "closed";
+    loaded.completed = loaded.queue.filter(item => item.status === "completed").length;
+    loaded.currentIndex = Math.max(0, Math.min(Number(loaded.currentIndex) || 0, loaded.queue.length));
+
+    if (["running", "paused", "stopping"].includes(loaded.status)) {
+      if (loaded.completed === loaded.queue.length && loaded.queue.length > 0) {
+        loaded.status = "completed";
+        loaded.currentPrompt = null;
+      } else {
+        const interrupted = loaded.queue.find(item => item.status === "running") || loaded.queue[loaded.currentIndex];
+        if (interrupted && interrupted.status !== "completed") {
+          interrupted.status = "error";
+          interrupted.error = "Auto Developer restarted while this prompt was in progress. Check the ChatGPT conversation before retrying to avoid duplicate work.";
+        }
+        loaded.status = "error";
+        loaded.lastError = "Previous run was interrupted. The current prompt needs manual review before retry.";
+        loaded.finishedAt = new Date().toISOString();
+      }
+    } else {
+      loaded.queue.forEach(item => {
+        if (item.status === "running") {
+          item.status = "error";
+          item.error = "The previous process stopped unexpectedly. Review ChatGPT before retrying.";
+        }
+      });
+    }
+    return loaded;
+  } catch {
+    return defaultState();
+  }
+}
+
+let state = loadState();
 let runner = null;
-const sessionToken = crypto.randomBytes(24).toString("hex");
+let runnerPromise = null;
+const sessionToken = crypto.randomBytes(32).toString("hex");
 
 function persist() {
-  fs.writeFileSync(stateFile, JSON.stringify(state, null, 2), "utf8");
+  const temporary = STATE_FILE + ".tmp";
+  fs.writeFileSync(temporary, JSON.stringify(state, null, 2), "utf8");
+  fs.renameSync(temporary, STATE_FILE);
 }
+
 function log(event) {
-  const item = { at: new Date().toISOString(), ...event };
-  fs.appendFileSync(logFile, JSON.stringify(item) + "\n", "utf8");
-  return item;
+  const entry = { at: new Date().toISOString(), ...event };
+  fs.appendFileSync(HISTORY_FILE, JSON.stringify(entry) + "\n", "utf8");
+  return entry;
 }
+
 function publicState() {
   return { ...state, sessionToken };
 }
 
+function clamp(value, min, max, fallback) {
+  const number = Number(value);
+  return Number.isFinite(number)
+    ? Math.min(max, Math.max(min, Math.round(number)))
+    : fallback;
+}
+
+function requireLocalToken(req, res, next) {
+  const supplied = Buffer.from(req.get("x-auto-developer-token") || "");
+  const expected = Buffer.from(sessionToken);
+  if (supplied.length !== expected.length || !crypto.timingSafeEqual(supplied, expected)) {
+    return res.status(403).json({ error: "Local session token missing or invalid. Reload the dashboard and try again." });
+  }
+  next();
+}
+
+app.disable("x-powered-by");
+app.use(express.json({ limit: "1mb" }));
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+app.use("/api", (req, res, next) => {
+  if (req.method === "GET" && req.path === "/state") return next();
+  return requireLocalToken(req, res, next);
+});
+app.use(express.static(path.join(__dirname, "..", "public"), {
+  etag: true,
+  maxAge: 0,
+  setHeaders: res => res.setHeader("Cache-Control", "no-cache")
+}));
+
 app.get("/api/state", (_req, res) => res.json(publicState()));
+
 app.get("/api/history", (_req, res) => {
-  if (!fs.existsSync(logFile)) return res.json([]);
-  const rows = fs.readFileSync(logFile, "utf8").split(/\r?\n/).filter(Boolean);
-  res.json(rows.slice(-300).reverse().map(line => { try { return JSON.parse(line); } catch { return null; } }).filter(Boolean));
+  if (!fs.existsSync(HISTORY_FILE)) return res.json([]);
+  const rows = fs.readFileSync(HISTORY_FILE, "utf8").split(/\r?\n/).filter(Boolean);
+  const history = rows.slice(-300).reverse().map(line => {
+    try { return JSON.parse(line); } catch { return null; }
+  }).filter(Boolean);
+  res.json(history);
 });
 
 app.post("/api/queue", (req, res) => {
-  const prompts = req.body?.prompts;
+  const prompts = req.body && req.body.prompts;
   if (!Array.isArray(prompts) || prompts.length === 0 || prompts.length > 200) {
     return res.status(400).json({ error: "Provide between 1 and 200 prompts." });
   }
-  if (["running", "paused"].includes(state.status)) return res.status(409).json({ error: "Stop the current run before replacing the queue." });
-  const clean = prompts.map((p, i) => ({
-    id: crypto.randomUUID(),
-    text: String(typeof p === "string" ? p : p.text || "").trim(),
-    status: "pending",
-    response: "",
-    error: null,
-    attempts: 0,
-    index: i
-  })).filter(p => p.text);
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "Stop the current run before replacing the queue." });
+  }
+
+  const clean = prompts.map((value, index) => {
+    const raw = typeof value === "string" ? value : value && value.text || "";
+    const text = String(raw).trim();
+    return {
+      id: crypto.randomUUID(),
+      text,
+      status: "pending",
+      response: "",
+      error: null,
+      attempts: 0,
+      index
+    };
+  }).filter(item => item.text);
+
   if (!clean.length) return res.status(400).json({ error: "The queue contains no non-empty prompts." });
+  if (clean.some(item => item.text.length > 30000)) {
+    return res.status(400).json({ error: "Each prompt must contain at most 30,000 characters." });
+  }
+
   state.queue = clean;
   state.currentIndex = 0;
   state.completed = 0;
+  state.currentPrompt = null;
   state.lastError = null;
+  state.startedAt = null;
   state.finishedAt = null;
+  state.status = "idle";
   persist();
   log({ type: "queue_loaded", count: clean.length });
   res.json(publicState());
 });
 
 app.post("/api/settings", (req, res) => {
-  if (["running", "paused"].includes(state.status)) return res.status(409).json({ error: "Pause or stop before changing settings." });
-  const s = req.body || {};
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "Pause or stop before changing settings." });
+  }
+  const settings = req.body || {};
   state.settings = {
-    responseTimeoutMs: clamp(s.responseTimeoutMs, 30000, 1800000, state.settings.responseTimeoutMs),
-    stableChecks: clamp(s.stableChecks, 2, 10, state.settings.stableChecks),
-    stableIntervalMs: clamp(s.stableIntervalMs, 500, 5000, state.settings.stableIntervalMs),
-    betweenPromptsMs: clamp(s.betweenPromptsMs, 0, 60000, state.settings.betweenPromptsMs)
+    responseTimeoutMs: clamp(settings.responseTimeoutMs, 30000, 1800000, state.settings.responseTimeoutMs),
+    stableChecks: clamp(settings.stableChecks, 2, 10, state.settings.stableChecks),
+    stableIntervalMs: clamp(settings.stableIntervalMs, 500, 5000, state.settings.stableIntervalMs),
+    betweenPromptsMs: clamp(settings.betweenPromptsMs, 0, 60000, state.settings.betweenPromptsMs)
   };
   persist();
+  log({ type: "settings_updated", settings: state.settings });
   res.json(publicState());
 });
-function clamp(value, min, max, fallback) {
-  const n = Number(value);
-  return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback;
-}
 
-app.post("/api/start", async (_req, res) => {
-  if (["running", "paused"].includes(state.status)) return res.status(409).json({ error: "A run is already active." });
-  if (!state.queue.length) return res.status(400).json({ error: "Load a prompt queue first." });
-  if (state.currentIndex >= state.queue.length) return res.status(400).json({ error: "Queue already completed. Load it again to restart." });
-  state.status = "running";
-  state.startedAt = new Date().toISOString();
+app.post("/api/browser/open", async (_req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "Stop the active queue before opening another browser session." });
+  }
+  if (runnerPromise) return res.status(409).json({ error: "The browser is already being opened." });
+
+  if (!runner) runner = new AutomationRunner({ state, persist, log });
+  state.browserStatus = "opening";
   state.lastError = null;
   persist();
-  runner = new AutomationRunner({ state, persist, log, onChange: () => {} });
-  runner.run().catch(err => {
-    state.status = "error";
-    state.lastError = err.message;
+
+  runnerPromise = runner.openBrowser();
+  try {
+    await runnerPromise;
+    state.browserStatus = "ready";
     persist();
-    log({ type: "fatal_error", message: err.message });
-  });
+    log({ type: "browser_connected" });
+    res.json(publicState());
+  } catch (error) {
+    await runner.closeBrowser().catch(() => {});
+    state.browserStatus = "error";
+    state.lastError = error.message;
+    persist();
+    log({ type: "browser_error", message: error.message });
+    res.status(500).json({ error: error.message });
+  } finally {
+    runnerPromise = null;
+  }
+});
+
+app.post("/api/browser/close", async (_req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "Stop the automation before closing ChatGPT." });
+  }
+  if (runner) await runner.closeBrowser();
+  state.browserStatus = "closed";
+  persist();
+  log({ type: "browser_closed" });
+  res.json(publicState());
+});
+
+app.post("/api/start", (_req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "A run is already active." });
+  }
+  if (!state.queue.length) return res.status(400).json({ error: "Load a prompt queue first." });
+  if (state.currentIndex >= state.queue.length) {
+    return res.status(400).json({ error: "The queue is complete. Load a new queue to start again." });
+  }
+  if (!runner || state.browserStatus !== "ready") {
+    return res.status(409).json({ error: "Open ChatGPT first, sign in if necessary, and select the target conversation." });
+  }
+  if (state.queue.some(item => item.status === "error")) {
+    return res.status(409).json({ error: "A prompt is marked as failed. Review it and retry that step before continuing." });
+  }
+
+  state.status = "running";
+  state.startedAt = state.startedAt || new Date().toISOString();
+  state.finishedAt = null;
+  state.lastError = null;
+  persist();
+
+  runnerPromise = runner.run();
+  runnerPromise.finally(() => { runnerPromise = null; });
   res.json(publicState());
 });
 
 app.post("/api/pause", (_req, res) => {
-  if (!runner || state.status !== "running") return res.status(409).json({ error: "No active run to pause." });
+  if (!runner || state.status !== "running") {
+    return res.status(409).json({ error: "No active run to pause." });
+  }
   runner.pause();
   state.status = "paused";
   persist();
   log({ type: "paused" });
   res.json(publicState());
 });
+
 app.post("/api/resume", (_req, res) => {
-  if (!runner || state.status !== "paused") return res.status(409).json({ error: "No paused run." });
+  if (!runner || state.status !== "paused") {
+    return res.status(409).json({ error: "No paused run." });
+  }
   runner.resume();
   state.status = "running";
   persist();
   log({ type: "resumed" });
   res.json(publicState());
 });
+
 app.post("/api/stop", (_req, res) => {
-  if (runner) runner.stop();
-  state.status = "stopped";
-  state.finishedAt = new Date().toISOString();
+  if (!runner || !["running", "paused"].includes(state.status)) {
+    return res.status(409).json({ error: "No active run to stop." });
+  }
+  runner.stop();
+  state.status = "stopping";
   persist();
-  log({ type: "stopped" });
+  log({ type: "stop_requested" });
   res.json(publicState());
 });
-app.post("/api/retry", (_req, res) => {
-  if (["running", "paused"].includes(state.status)) return res.status(409).json({ error: "Stop the run before retrying." });
-  const item = state.queue.find(p => p.status === "error");
-  if (!item) return res.status(404).json({ error: "No failed prompt to retry." });
+
+app.post("/api/retry", (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "Stop the run before retrying." });
+  }
+  const requestedId = req.body && req.body.itemId;
+  const item = state.queue.find(entry =>
+    entry.status === "error" && (!requestedId || entry.id === requestedId)
+  );
+  if (!item) return res.status(404).json({ error: "No matching failed prompt to retry." });
+
   item.status = "pending";
   item.error = null;
   item.response = "";
   state.currentIndex = item.index;
+  state.currentPrompt = null;
   state.lastError = null;
+  state.status = "idle";
+  state.finishedAt = null;
   persist();
+  log({ type: "prompt_retry_queued", index: item.index + 1 });
   res.json(publicState());
 });
 
-app.listen(PORT, HOST, () => {
-  console.log("Auto Developer is running at http://" + HOST + ":" + PORT);
-  console.log("Keep this terminal open while automation is running.");
+app.get("/api/report", (_req, res) => {
+  const history = fs.existsSync(HISTORY_FILE)
+    ? fs.readFileSync(HISTORY_FILE, "utf8").split(/\r?\n/).filter(Boolean).map(line => {
+      try { return JSON.parse(line); } catch { return null; }
+    }).filter(Boolean)
+    : [];
+  res.set("Content-Disposition", 'attachment; filename="auto-developer-report.json"');
+  res.json({ exportedAt: new Date().toISOString(), state, history });
 });
+
+const server = app.listen(PORT, HOST, () => {
+  console.log("Auto Developer is running at http://" + HOST + ":" + PORT);
+  console.log("1. Open ChatGPT in the dashboard and choose a conversation.");
+  console.log("2. Start the prompt queue. Keep this terminal open.");
+});
+
+async function shutdown(signal) {
+  console.log("\n" + signal + " received. Closing Auto Developer safely...");
+  if (runner) {
+    runner.stop();
+    await runner.closeBrowser().catch(() => {});
+  }
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(1), 5000).unref();
+}
+
+process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("SIGTERM"));

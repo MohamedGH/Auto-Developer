@@ -3,53 +3,125 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b1020">
   <title>Auto Developer</title>
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header class="topbar">
-    <div><div class="eyebrow">WINDOWS · CHATGPT BROWSER AUTOMATION</div><h1>Auto Developer</h1><p>Sequential code-improvement prompt runner</p></div>
-    <div class="status-pill" id="status">IDLE</div>
+    <div class="brand">
+      <div class="brand-mark">AD</div>
+      <div>
+        <div class="eyebrow">WINDOWS · CHATGPT BROWSER AUTOMATION</div>
+        <h1>Auto Developer</h1>
+        <p>Run a controlled sequence of code-improvement instructions.</p>
+      </div>
+    </div>
+    <div class="header-status">
+      <span class="status-dot" id="statusDot"></span>
+      <span class="status-pill" id="status">IDLE</span>
+    </div>
   </header>
+
   <main>
+    <section class="setup-strip panel">
+      <div class="setup-copy">
+        <span class="step-number">01</span>
+        <div>
+          <strong>Connect ChatGPT</strong>
+          <p>Open the dedicated browser, sign in normally, then select the conversation to continue.</p>
+        </div>
+      </div>
+      <div class="setup-actions">
+        <span class="browser-state" id="browserStatus">Browser closed</span>
+        <button class="primary" id="openBrowserBtn">Open ChatGPT</button>
+        <button class="secondary" id="closeBrowserBtn" disabled>Close browser</button>
+      </div>
+    </section>
+
     <section class="grid">
       <article class="panel main-panel">
-        <div class="section-head"><div><h2>Prompt queue</h2><p>One prompt is sent only after the previous answer is complete.</p></div><div class="count" id="queueCount">0 prompts</div></div>
-        <textarea id="prompts" spellcheck="false" placeholder="One improvement instruction per block. Separate prompts with a line containing ---&#10;&#10;Analyze the repository and identify the highest-impact issues.&#10;---&#10;Improve the architecture and maintainability.&#10;---&#10;Improve the mobile UX and accessibility."></textarea>
+        <div class="section-head">
+          <div>
+            <div class="eyebrow">AUTOMATION PLAN</div>
+            <h2>Prompt queue</h2>
+            <p>Separate each instruction with a line containing exactly <code>---</code>.</p>
+          </div>
+          <div class="count" id="queueCount">0 prompts</div>
+        </div>
+
+        <textarea id="prompts" spellcheck="false" aria-label="Prompt queue" placeholder="Analyze the repository and identify the highest-impact issues.&#10;---&#10;Improve architecture and maintainability.&#10;---&#10;Improve the mobile UX and accessibility."></textarea>
+        <div class="editor-footer">
+          <span id="promptMeta">0 instructions · 0 characters</span>
+          <span>Maximum 200 prompts · 30,000 characters each</span>
+        </div>
+
         <div class="row actions">
-          <button class="secondary" id="exampleBtn">Load example queue</button>
+          <button class="secondary" id="exampleBtn">Load example</button>
           <button class="secondary" id="saveBtn">Load queue</button>
           <span class="spacer"></span>
-          <button class="primary" id="startBtn">Start automation</button>
+          <button class="primary" id="startBtn" disabled>Start queue</button>
         </div>
         <div class="row controls">
-          <button class="secondary" id="pauseBtn">Pause</button>
-          <button class="secondary" id="resumeBtn">Resume</button>
-          <button class="danger" id="stopBtn">Stop</button>
-          <button class="secondary" id="retryBtn">Retry failed prompt</button>
+          <button class="secondary" id="pauseBtn" disabled>Pause</button>
+          <button class="secondary" id="resumeBtn" disabled>Resume</button>
+          <button class="danger" id="stopBtn" disabled>Stop</button>
+          <button class="secondary" id="retryBtn" disabled>Retry failed step</button>
         </div>
-        <div class="notice"><strong>Before starting:</strong> sign in to ChatGPT in the opened browser window. Navigate to the conversation you want to use. The runner does not create Git commits or push code; it only sends prompts and records responses.</div>
+
+        <div class="notice" id="notice" role="status">
+          <strong>Recommended workflow:</strong> load your queue, open ChatGPT, choose the correct conversation, then start. The next instruction is sent only after a new assistant response is detected and remains stable.
+        </div>
       </article>
-      <aside class="panel">
+
+      <aside class="panel overview">
+        <div class="eyebrow">LIVE MONITOR</div>
         <h2>Run overview</h2>
-        <div class="big-number" id="progress">0 / 0</div><div class="muted">completed prompts</div>
+        <div class="big-number" id="progress">0 <span>/ 0</span></div>
+        <div class="muted">completed instructions</div>
         <div class="progress"><div id="progressBar"></div></div>
+
+        <div class="mini-stats">
+          <div><strong id="pendingCount">0</strong><span>Pending</span></div>
+          <div><strong id="completedCount">0</strong><span>Completed</span></div>
+          <div><strong id="failedCount">0</strong><span>Failed</span></div>
+        </div>
         <div class="stat"><span>Current instruction</span><strong id="current">—</strong></div>
         <div class="stat"><span>Last error</span><strong id="error">—</strong></div>
         <div class="stat"><span>Started</span><strong id="started">—</strong></div>
+
         <hr>
-        <h2>Safety & timing</h2>
+        <div class="section-head compact">
+          <div><div class="eyebrow">RUN SETTINGS</div><h2>Timing & safety</h2></div>
+        </div>
         <label>Response timeout (minutes)<input id="timeout" type="number" min="1" max="30" value="5"></label>
         <label>Delay between prompts (seconds)<input id="delay" type="number" min="0" max="60" value="2.5" step="0.5"></label>
+        <label>Stable checks before next prompt<input id="stableChecks" type="number" min="2" max="10" value="4"></label>
         <button class="secondary full" id="settingsBtn">Save settings</button>
       </aside>
     </section>
-    <section class="panel">
-      <div class="section-head"><div><h2>Execution history</h2><p>Responses and failures are stored locally in data/history.jsonl.</p></div><button class="secondary" id="refreshBtn">Refresh</button></div>
-      <div id="history" class="history"><div class="muted">No activity yet.</div></div>
+
+    <section class="panel queue-panel">
+      <div class="section-head">
+        <div><div class="eyebrow">STEP-BY-STEP</div><h2>Queue status</h2><p>Expand a step to inspect its complete ChatGPT response or error.</p></div>
+        <button class="secondary" id="exportBtn">Export run report</button>
+      </div>
+      <div id="queueList" class="queue-list"><div class="empty-state">Load a prompt queue to see its steps here.</div></div>
     </section>
-    <footer>Runs locally at 127.0.0.1 · Browser profile is stored in ./browser-profile · Do not share this folder.</footer>
+
+    <section class="panel">
+      <div class="section-head">
+        <div><div class="eyebrow">AUDIT TRAIL</div><h2>Execution history</h2><p>Recent prompt submissions, completions, errors and control actions.</p></div>
+        <button class="secondary" id="refreshBtn">Refresh</button>
+      </div>
+      <div id="history" class="history"><div class="empty-state">No activity yet.</div></div>
+    </section>
+
+    <footer>
+      Local-only dashboard at <code>127.0.0.1</code> · Browser credentials stay in <code>browser-profile/</code> · Never share that folder.
+    </footer>
   </main>
+
   <script src="/app.js"></script>
 </body>
 </html>

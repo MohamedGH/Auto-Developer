@@ -15,69 +15,170 @@ class AutomationRunner {
     this.context = null;
     this.page = null;
     this.userDataDir = path.join(__dirname, "..", "browser-profile");
+    this.browserReady = false;
   }
 
-  pause() { this.pauseRequested = true; }
+  pause() {
+    this.pauseRequested = true;
+  }
+
   resume() {
     this.pauseRequested = false;
     for (const resolve of this.pauseWaiters.splice(0)) resolve();
   }
+
   stop() {
     this.stopRequested = true;
     this.resume();
   }
+
   async checkpoint() {
     while (this.pauseRequested && !this.stopRequested) {
       await new Promise(resolve => this.pauseWaiters.push(resolve));
     }
     if (this.stopRequested) throw new Error("Stopped by user.");
+    if (this.page && this.page.isClosed()) throw new Error("The ChatGPT browser tab was closed.");
   }
 
-  async ensureBrowser() {
-    fs.mkdirSync(this.userDataDir, { recursive: true });
-    this.context = await chromium.launchPersistentContext(this.userDataDir, {
-      headless: false,
-      viewport: { width: 1440, height: 1000 },
-      args: ["--disable-blink-features=AutomationControlled"]
-    });
-    this.page = this.context.pages()[0] || await this.context.newPage();
-    await this.page.goto("https://chatgpt.com/", { waitUntil: "domcontentloaded", timeout: 60000 });
-    console.log("Browser opened. Sign in to ChatGPT manually if requested.");
-    // Wait for the composer. This gives the user time to complete a normal login.
-    try {
-      await this.page.locator('[data-testid="prompt-textarea"], textarea').first().waitFor({ state: "visible", timeout: 180000 });
-    } catch {
-      throw new Error("ChatGPT composer did not appear within 3 minutes. Check login, network, or browser page.");
+  async wait(ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      await this.checkpoint();
+      await sleep(Math.min(250, end - Date.now()));
     }
+    await this.checkpoint();
   }
 
-  async composer() {
-    const selectors = ['[data-testid="prompt-textarea"]', 'textarea[placeholder]', 'textarea'];
+  async firstVisible(selectors) {
     for (const selector of selectors) {
-      const loc = this.page.locator(selector).first();
-      if (await loc.count() && await loc.isVisible().catch(() => false)) return loc;
+      const locator = this.page.locator(selector).first();
+      if (await locator.count() && await locator.isVisible().catch(() => false)) return locator;
     }
-    throw new Error("Could not locate ChatGPT message composer. The ChatGPT interface may have changed.");
+    return null;
+  }
+
+  async findComposer() {
+    return this.firstVisible([
+      '[data-testid="prompt-textarea"]',
+      'div[contenteditable="true"][data-testid]',
+      'textarea[placeholder]',
+      'textarea',
+      '[contenteditable="true"][role="textbox"]'
+    ]);
+  }
+
+  async waitForComposer(timeoutMs) {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      await this.checkpoint();
+      const composer = await this.findComposer();
+      if (composer) return composer;
+      await sleep(750);
+    }
+    throw new Error("ChatGPT message composer was not found. Sign in normally and check that chatgpt.com has finished loading.");
+  }
+
+  async openBrowser() {
+    if (this.context && this.page && !this.page.isClosed()) {
+      await this.waitForComposer(15000);
+      this.browserReady = true;
+      return;
+    }
+
+    fs.mkdirSync(this.userDataDir, { recursive: true });
+    try {
+      this.context = await chromium.launchPersistentContext(this.userDataDir, {
+        headless: false,
+        viewport: { width: 1440, height: 1000 }
+      });
+    } catch (error) {
+      if (/profile.*in use|process.*running|user data directory/i.test(error.message)) {
+        throw new Error("The Auto Developer browser profile is already open. Close the other Auto Developer Chromium window and try again.");
+      }
+      throw new Error("Could not launch Chromium: " + error.message);
+    }
+
+    this.page = this.context.pages()[0] || await this.context.newPage();
+    await this.page.goto("https://chatgpt.com/", {
+      waitUntil: "domcontentloaded",
+      timeout: 60000
+    });
+    console.log("ChatGPT browser opened. Complete sign-in manually when required.");
+    await this.waitForComposer(180000);
+    this.browserReady = true;
+    this.log({ type: "browser_ready", url: this.page.url() });
+  }
+
+  async closeBrowser() {
+    this.browserReady = false;
+    const context = this.context;
+    this.context = null;
+    this.page = null;
+    if (context) await context.close().catch(() => {});
+  }
+
+  async composerText(locator) {
+    try {
+      return await locator.evaluate(element => {
+        if ("value" in element) return element.value || "";
+        return element.innerText || element.textContent || "";
+      });
+    } catch {
+      return "";
+    }
+  }
+
+  async userMessageCount() {
+    return this.page.locator('[data-message-author-role="user"]').count().catch(() => 0);
   }
 
   async sendPrompt(prompt) {
-    const input = await this.composer();
+    await this.checkpoint();
+    const input = await this.findComposer();
+    if (!input) throw new Error("The ChatGPT composer is no longer available.");
+
+    const previousUserCount = await this.userMessageCount();
     await input.fill(prompt);
-    const sendCandidates = [
+
+    const selectors = [
       '[data-testid="send-button"]',
       'button[aria-label*="Send"]',
       'button[aria-label*="Envoyer"]'
     ];
     let sent = false;
-    for (const selector of sendCandidates) {
+
+    for (const selector of selectors) {
       const button = this.page.locator(selector).last();
-      if (await button.count() && await button.isVisible().catch(() => false) && await button.isEnabled().catch(() => false)) {
+      if (
+        await button.count() &&
+        await button.isVisible().catch(() => false) &&
+        await button.isEnabled().catch(() => false)
+      ) {
         await button.click();
         sent = true;
         break;
       }
     }
+
     if (!sent) await input.press("Enter");
+
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      await this.checkpoint();
+      const currentUserCount = await this.userMessageCount();
+      if (currentUserCount > previousUserCount) {
+        this.log({ type: "prompt_submitted", characters: prompt.length });
+        return;
+      }
+      const remaining = await this.composerText(input);
+      if (!remaining.trim()) {
+        this.log({ type: "prompt_submission_cleared", characters: prompt.length });
+        return;
+      }
+      await this.wait(300);
+    }
+
+    throw new Error("Could not confirm that ChatGPT accepted the prompt. Inspect the browser before trying again.");
   }
 
   async isGenerating() {
@@ -88,7 +189,8 @@ class AutomationRunner {
       'button[aria-label*="Arrêter"]'
     ];
     for (const selector of selectors) {
-      if (await this.page.locator(selector).count() && await this.page.locator(selector).last().isVisible().catch(() => false)) return true;
+      const button = this.page.locator(selector).last();
+      if (await button.count() && await button.isVisible().catch(() => false)) return true;
     }
     return false;
   }
@@ -96,89 +198,142 @@ class AutomationRunner {
   async assistantSnapshot() {
     const messages = this.page.locator('[data-message-author-role="assistant"]');
     const count = await messages.count();
-    if (count) return { count, text: (await messages.nth(count - 1).innerText().catch(() => "")).trim() };
-    // Fallback for minor markup changes: use main content text.
-    return { count: 0, text: (await this.page.locator("main").innerText().catch(() => "")).trim() };
+    if (count) {
+      const last = messages.nth(count - 1);
+      const messageId = await last.getAttribute("data-message-id").catch(() => null);
+      const elementId = await last.getAttribute("id").catch(() => null);
+      return {
+        count,
+        id: messageId || elementId,
+        text: (await last.innerText().catch(() => "")).trim()
+      };
+    }
+    return {
+      count: 0,
+      id: null,
+      text: (await this.page.locator("main").innerText().catch(() => "")).trim()
+    };
+  }
+
+  isNewResponse(snapshot, baseline) {
+    if (snapshot.count > baseline.count) return true;
+    if (snapshot.id && baseline.id && snapshot.id !== baseline.id) return true;
+    return Boolean(snapshot.text && snapshot.text !== baseline.text);
   }
 
   async waitForCompletion(baseline) {
     const cfg = this.state.settings;
     const deadline = Date.now() + cfg.responseTimeoutMs;
-    let last = "";
-    let stable = 0;
-    let sawGeneration = false;
+    let previousText = "";
+    let stableChecks = 0;
+    let observedGeneration = false;
 
     while (Date.now() < deadline) {
       await this.checkpoint();
       const generating = await this.isGenerating();
-      if (generating) sawGeneration = true;
+      if (generating) observedGeneration = true;
+
       const snapshot = await this.assistantSnapshot();
+      const newResponse = this.isNewResponse(snapshot, baseline);
       const text = snapshot.text;
-      const isNewResponse = snapshot.count > baseline.count || (text && text !== baseline.text);
 
-      if (!generating && isNewResponse && text && text === last) stable++;
-      else stable = 0;
-      last = text;
+      if (!generating && newResponse && text && text === previousText) {
+        stableChecks += 1;
+      } else {
+        stableChecks = 0;
+      }
+      previousText = text;
 
-      // Require a changed/new assistant response, no active generation, and stable output.
-      if (!generating && isNewResponse && text && stable >= cfg.stableChecks) {
+      if (!generating && newResponse && text && stableChecks >= cfg.stableChecks) {
+        this.log({
+          type: "response_detected",
+          stableChecks,
+          generationIndicatorObserved: observedGeneration
+        });
         return text;
       }
-      await sleep(cfg.stableIntervalMs);
+
+      await this.wait(cfg.stableIntervalMs);
     }
-    throw new Error("Timed out waiting for ChatGPT to finish. The prompt is marked failed; inspect the browser before retrying.");
+
+    throw new Error("Timed out waiting for ChatGPT to finish. Inspect the browser before retrying; the prompt may already have been submitted.");
   }
 
   async run() {
+    this.stopRequested = false;
+    this.pauseRequested = false;
+    this.pauseWaiters = [];
+
     try {
-      await this.ensureBrowser();
+      if (!this.context || !this.page || this.page.isClosed()) {
+        this.browserReady = false;
+        this.state.browserStatus = "closed";
+        throw new Error("Open ChatGPT and select a conversation before starting the prompt queue.");
+      }
+      await this.waitForComposer(15000);
+      this.browserReady = true;
+      this.state.browserStatus = "ready";
+      this.persist();
+
       for (let i = this.state.currentIndex; i < this.state.queue.length; i++) {
         await this.checkpoint();
         const item = this.state.queue[i];
         if (item.status === "completed") continue;
+
         this.state.currentIndex = i;
         this.state.currentPrompt = item.text;
         item.status = "running";
-        item.attempts++;
+        item.attempts = (item.attempts || 0) + 1;
+        item.error = null;
         this.persist();
-        this.log({ type: "prompt_started", index: i + 1, prompt: item.text });
+        this.log({ type: "prompt_started", index: i + 1, prompt: item.text, attempt: item.attempts });
 
         try {
           const baseline = await this.assistantSnapshot();
           await this.sendPrompt(item.text);
           const response = await this.waitForCompletion(baseline);
+
           item.response = response;
           item.status = "completed";
           item.error = null;
-          this.state.completed++;
-          this.log({ type: "prompt_completed", index: i + 1, response });
+          this.state.completed = this.state.queue.filter(p => p.status === "completed").length;
           this.state.currentIndex = i + 1;
+          this.state.currentPrompt = null;
           this.persist();
-          if (i < this.state.queue.length - 1) await sleep(this.state.settings.betweenPromptsMs);
-        } catch (err) {
+          this.log({ type: "prompt_completed", index: i + 1, response });
+
+          if (i < this.state.queue.length - 1) {
+            await this.wait(this.state.settings.betweenPromptsMs);
+          }
+        } catch (error) {
           item.status = "error";
-          item.error = err.message;
-          this.state.lastError = err.message;
-          this.log({ type: "prompt_error", index: i + 1, message: err.message });
-          this.persist();
+          item.error = error.message;
+          this.state.lastError = error.message;
+          this.state.currentPrompt = item.text;
           this.state.status = this.stopRequested ? "stopped" : "error";
           this.state.finishedAt = new Date().toISOString();
+          this.persist();
+          this.log({ type: "prompt_error", index: i + 1, message: error.message });
           return;
         }
       }
+
       this.state.status = "completed";
       this.state.finishedAt = new Date().toISOString();
       this.state.currentPrompt = null;
+      this.state.lastError = null;
       this.persist();
       this.log({ type: "queue_completed", completed: this.state.completed });
-    } catch (err) {
+    } catch (error) {
+      if (this.page && this.page.isClosed()) {
+        this.browserReady = false;
+        this.state.browserStatus = "closed";
+      }
       this.state.status = this.stopRequested ? "stopped" : "error";
-      this.state.lastError = err.message;
+      this.state.lastError = error.message;
       this.state.finishedAt = new Date().toISOString();
       this.persist();
-      this.log({ type: "runner_error", message: err.message });
-    } finally {
-      if (this.context) await this.context.close().catch(() => {});
+      this.log({ type: "runner_error", message: error.message });
     }
   }
 }
