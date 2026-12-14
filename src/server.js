@@ -87,6 +87,9 @@ function persist() {
   fs.renameSync(temporary, STATE_FILE);
 }
 
+// Write the normalized/recovered state immediately so a second restart is deterministic.
+persist();
+
 function log(event) {
   const entry = { at: new Date().toISOString(), ...event };
   fs.appendFileSync(HISTORY_FILE, JSON.stringify(entry) + "\n", "utf8");
