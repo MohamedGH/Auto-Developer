@@ -85,6 +85,7 @@ class AutomationRunner {
       return;
     }
 
+    if (this.context) await this.closeBrowser();
     fs.mkdirSync(this.userDataDir, { recursive: true });
     try {
       this.context = await chromium.launchPersistentContext(this.userDataDir, {
@@ -208,11 +209,15 @@ class AutomationRunner {
         text: (await last.innerText().catch(() => "")).trim()
       };
     }
-    return {
-      count: 0,
-      id: null,
-      text: (await this.page.locator("main").innerText().catch(() => "")).trim()
-    };
+    const fallback = this.page.locator(".markdown").last();
+    if (await fallback.count() && await fallback.isVisible().catch(() => false)) {
+      return {
+        count: 0,
+        id: await fallback.getAttribute("id").catch(() => null),
+        text: (await fallback.innerText().catch(() => "")).trim()
+      };
+    }
+    return { count: 0, id: null, text: "" };
   }
 
   isNewResponse(snapshot, baseline) {
@@ -301,10 +306,6 @@ class AutomationRunner {
           this.state.currentPrompt = null;
           this.persist();
           this.log({ type: "prompt_completed", index: i + 1, response });
-
-          if (i < this.state.queue.length - 1) {
-            await this.wait(this.state.settings.betweenPromptsMs);
-          }
         } catch (error) {
           item.status = "error";
           item.error = error.message;
@@ -315,6 +316,23 @@ class AutomationRunner {
           this.persist();
           this.log({ type: "prompt_error", index: i + 1, message: error.message });
           return;
+        }
+
+        if (i < this.state.queue.length - 1) {
+          try {
+            await this.wait(this.state.settings.betweenPromptsMs);
+          } catch (error) {
+            this.state.status = this.stopRequested ? "stopped" : "error";
+            this.state.lastError = error.message;
+            this.state.finishedAt = new Date().toISOString();
+            this.persist();
+            this.log({
+              type: this.stopRequested ? "stopped_between_prompts" : "delay_error",
+              index: i + 1,
+              message: error.message
+            });
+            return;
+          }
         }
       }
 
