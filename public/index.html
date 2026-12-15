@@ -39,6 +39,56 @@
       </div>
     </section>
 
+    <section class="panel analysis-panel">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">GUIDED REPOSITORY REVIEW</div>
+          <h2>Automatic deep analysis</h2>
+          <p>Clone the repository locally, inspect selected source files and send an evidence-based audit to ChatGPT.</p>
+        </div>
+        <span class="analysis-badge">Static scan + AI review</span>
+      </div>
+      <div class="analysis-fields">
+        <label>GitHub repository URL
+          <input id="repoUrl" type="url" value="https://github.com/MohamedGH/Auto-Developer" placeholder="https://github.com/owner/repository">
+        </label>
+        <label>Branch
+          <input id="repoBranch" value="main" placeholder="main">
+        </label>
+      </div>
+      <div class="focus-heading">
+        <div><strong>Analysis focus</strong><span>Choose one or several areas.</span></div>
+        <button type="button" class="text-button" id="selectAllCategories">Select all</button>
+      </div>
+      <div class="category-grid">
+        <label class="category-option"><input class="analysis-category" type="checkbox" value="bugs" checked><span><b>Bug detection</b><small>Logic, edge cases, races</small></span></label>
+        <label class="category-option"><input class="analysis-category" type="checkbox" value="security" checked><span><b>Security</b><small>Secrets, injection, access</small></span></label>
+        <label class="category-option"><input class="analysis-category" type="checkbox" value="performance" checked><span><b>Performance</b><small>Slow paths, memory, scale</small></span></label>
+        <label class="category-option"><input class="analysis-category" type="checkbox" value="ux" checked><span><b>UX / UI</b><small>Flows, states, responsive UI</small></span></label>
+        <label class="category-option"><input class="analysis-category" type="checkbox" value="accessibility" checked><span><b>Accessibility</b><small>Keyboard, labels, contrast</small></span></label>
+        <label class="category-option"><input class="analysis-category" type="checkbox" value="architecture" checked><span><b>Architecture</b><small>Coupling, duplication, design</small></span></label>
+        <label class="category-option"><input class="analysis-category" type="checkbox" value="reliability" checked><span><b>Reliability</b><small>Retries, recovery, concurrency</small></span></label>
+        <label class="category-option"><input class="analysis-category" type="checkbox" value="tests" checked><span><b>Tests</b><small>Coverage, regressions, quality</small></span></label>
+        <label class="category-option"><input class="analysis-category" type="checkbox" value="maintainability" checked><span><b>Maintainability</b><small>Debt, TODOs, documentation</small></span></label>
+      </div>
+      <div class="analysis-actions">
+        <button class="primary" id="prepareAnalysisBtn">Scan repository & prepare audit</button>
+        <button class="secondary" id="queueAnalysisBtn" disabled>Add audit to ChatGPT queue</button>
+        <span id="analysisState" class="analysis-state">No repository scanned yet.</span>
+      </div>
+      <div class="privacy-note"><strong>Privacy:</strong> the repository is cloned into this computer's <code>workspaces/</code> folder. Sensitive files such as <code>.env</code>, keys and credentials are excluded. Selected source excerpts are included in the ChatGPT prompt; use this only for repositories you are authorized to share.</div>
+
+      <div id="analysisSummary" class="analysis-summary" hidden></div>
+      <div id="findingsPanel" class="findings-panel" hidden>
+        <div class="section-head">
+          <div><div class="eyebrow">AI AUDIT RESULTS</div><h2>Findings to review</h2><p>Static indicators are leads, not confirmed vulnerabilities. Select the issues you want to turn into correction tasks.</p></div>
+          <button class="primary" id="buildFixQueueBtn" disabled>Build correction queue</button>
+        </div>
+        <div id="findingSummary" class="finding-summary"></div>
+        <div id="findingsList" class="findings-list"></div>
+      </div>
+    </section>
+
     <section class="grid">
       <article class="panel main-panel">
         <div class="section-head">
