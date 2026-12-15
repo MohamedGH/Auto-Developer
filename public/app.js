@@ -75,7 +75,7 @@ function renderQueue(queue) {
     return '<details class="queue-item ' + escapeHtml(item.status) + '"' +
       ' data-item-id="' + escapeHtml(item.id) + '"' + isOpen + '>' +
       '<summary><span class="step-index">' + String(index + 1).padStart(2, "0") + '</span>' +
-      '<span class="task-prompt">' + escapeHtml(item.text) + '</span>' + badge + '</summary>' +
+      '<span class="task-prompt">' + escapeHtml(item.label || String(item.text).slice(0, 220)) + '</span>' + badge + '</summary>' +
       '<div class="task-detail">' + detail + retry + '</div></details>';
   }).join("");
 
@@ -90,6 +90,94 @@ function renderQueue(queue) {
       }
     });
   });
+}
+
+
+function renderAnalysis(analysis) {
+  const panel = $("analysisSummary");
+  const findingsPanel = $("findingsPanel");
+  if (!analysis) {
+    panel.hidden = true;
+    findingsPanel.hidden = true;
+    $("analysisState").textContent = "No repository scanned yet.";
+    $("queueAnalysisBtn").disabled = true;
+    return;
+  }
+
+  panel.hidden = false;
+  const summary = analysis.summary || {};
+  const stack = (summary.stack || []).join(", ") || "Unknown";
+  const statusText = {
+    scanning: "Cloning and scanning repository…",
+    prepared: "Scan complete. Ready to send the audit to ChatGPT.",
+    queued: "Audit prompt is queued. Open ChatGPT and start the queue.",
+    review: "AI review complete. Select findings to build a correction queue.",
+    fixes_queued: "Correction queue created. Review the selected tasks below.",
+    unparsed: "ChatGPT answered, but the structured findings block could not be parsed.",
+    error: analysis.error || "Repository scan failed."
+  };
+  $("analysisState").textContent = statusText[analysis.status] || analysis.status || "Analysis available";
+  $("queueAnalysisBtn").disabled = analysis.status !== "prepared";
+  $("analysisSummary").innerHTML =
+    '<div class="analysis-metrics">' +
+      '<div><strong>' + escapeHtml(summary.fileCount || 0) + '</strong><span>Files inspected</span></div>' +
+      '<div><strong>' + escapeHtml(summary.contextFilesCount || 0) + '</strong><span>Files in AI context</span></div>' +
+      '<div><strong>' + escapeHtml((analysis.indicators || []).length) + '</strong><span>Static review leads</span></div>' +
+      '<div><strong>' + escapeHtml(summary.sensitiveFilesCount || 0) + '</strong><span>Credential files excluded</span></div>' +
+    '</div>' +
+    '<div class="analysis-meta"><b>' + escapeHtml(analysis.repository || analysis.repoUrl || "Repository") + '</b>' +
+      ' · branch ' + escapeHtml(analysis.branch || "default") + ' · ' + escapeHtml(stack) + '</div>' +
+    (summary.truncated ? '<p class="analysis-warning">File scan reached its configured limit. Some files may not have been inspected.</p>' : '') +
+    (summary.skippedLarge ? '<p class="analysis-warning">' + escapeHtml(summary.skippedLarge) + ' large files were skipped.</p>' : '') +
+    ((analysis.indicators || []).length ? '<details class="indicator-list"><summary>Static indicators requiring verification (' + analysis.indicators.length + ')</summary>' +
+      analysis.indicators.slice(0, 30).map(item =>
+        '<div class="indicator-item"><span class="task-status ' + escapeHtml(item.severity) + '">' + escapeHtml(item.severity) + '</span>' +
+        '<span><b>' + escapeHtml(item.title) + '</b><small>' + escapeHtml(item.file) + ':' + escapeHtml(item.line) + ' · ' + escapeHtml(item.note) + '</small></span></div>'
+      ).join("") + '</details>' : '<p class="analysis-meta">No static indicators detected. This does not prove that the repository is defect-free.</p>');
+
+  const findings = Array.isArray(analysis.findings) ? analysis.findings : [];
+  findingsPanel.hidden = !["review", "fixes_queued", "unparsed"].includes(analysis.status);
+  if (analysis.status === "unparsed") {
+    $("findingSummary").textContent = "Could not read the structured findings from ChatGPT. Open the completed analysis response above and run the audit prompt again, asking it to return the required AUTO_DEVELOPER_FINDINGS JSON block.";
+    $("findingsList").innerHTML = "";
+    $("buildFixQueueBtn").disabled = true;
+    return;
+  }
+  $("findingSummary").textContent = analysis.reportSummary || (findings.length + " actionable findings returned. Verify each finding before implementing it.");
+  renderFindings(findings);
+}
+
+function renderFindings(findings) {
+  const previouslySelected = new Set(
+    Array.from($("findingsList").querySelectorAll(".finding-checkbox:checked")).map(input => input.value)
+  );
+  const hasPreviousSelection = $("findingsList").querySelectorAll(".finding-checkbox").length > 0;
+  if (!findings.length) {
+    $("findingsList").innerHTML = '<div class="empty-state">No actionable findings were returned for this audit. Review the AI response and category coverage.</div>';
+    $("buildFixQueueBtn").disabled = true;
+    return;
+  }
+  $("findingsList").innerHTML = findings.map((finding, index) => {
+    const checked = hasPreviousSelection ? previouslySelected.has(finding.id) : true;
+    return '<label class="finding-card">' +
+      '<input class="finding-checkbox" type="checkbox" value="' + escapeHtml(finding.id) + '"' + (checked ? " checked" : "") + '>' +
+      '<span class="finding-body">' +
+        '<span class="finding-heading"><b>' + escapeHtml(finding.title) + '</b>' +
+          '<span class="task-status ' + escapeHtml(finding.severity) + '">' + escapeHtml(finding.severity) + '</span>' +
+        '</span>' +
+        '<span class="finding-tags"><i>' + escapeHtml(finding.category) + '</i><i>' + escapeHtml(finding.status) + '</i><i>confidence: ' + escapeHtml(finding.confidence) + '</i></span>' +
+        (finding.file ? '<span class="finding-location">' + escapeHtml(finding.file) + (finding.line ? ':' + escapeHtml(finding.line) : '') + '</span>' : '') +
+        '<span class="finding-description">' + escapeHtml(finding.impact || finding.recommendation || finding.evidence || "No description supplied.") + '</span>' +
+        (finding.evidence ? '<span class="finding-evidence">' + escapeHtml(finding.evidence) + '</span>' : '') +
+      '</span></label>';
+  }).join("");
+  updateSelectedFindingCount();
+}
+
+function updateSelectedFindingCount() {
+  const count = $("findingsList").querySelectorAll(".finding-checkbox:checked").length;
+  $("buildFixQueueBtn").disabled = count === 0;
+  $("buildFixQueueBtn").textContent = count ? "Build correction queue (" + count + ")" : "Build correction queue";
 }
 
 function render(state) {
@@ -130,6 +218,7 @@ function render(state) {
     if (document.activeElement !== $("stableChecks")) $("stableChecks").value = state.settings.stableChecks;
   }
   renderQueue(queue);
+  renderAnalysis(state.analysis);
 
   if (browserStatus === "ready" && state.status === "idle") {
     setNotice("ChatGPT is ready. Select the conversation in the browser, then start the queue.", "success");
@@ -275,6 +364,64 @@ $("exportBtn").addEventListener("click", async () => {
     anchor.click();
     URL.revokeObjectURL(url);
     setNotice("Run report exported.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+
+
+$("selectAllCategories").addEventListener("click", () => {
+  document.querySelectorAll(".analysis-category").forEach(input => { input.checked = true; });
+});
+
+$("prepareAnalysisBtn").addEventListener("click", async () => {
+  const categories = Array.from(document.querySelectorAll(".analysis-category:checked")).map(input => input.value);
+  if (!categories.length) {
+    setNotice("Select at least one analysis area.", "warning");
+    return;
+  }
+  $("prepareAnalysisBtn").disabled = true;
+  $("analysisState").textContent = "Cloning and scanning repository…";
+  try {
+    const result = await api("/api/analysis/prepare", {
+      repoUrl: $("repoUrl").value.trim(),
+      branch: $("repoBranch").value.trim(),
+      categories
+    });
+    render(result);
+    setNotice("Repository scan prepared. Review the scan summary, then add the audit prompt to the ChatGPT queue.", "success");
+  } catch (error) {
+    $("analysisState").textContent = "Scan failed.";
+    setNotice(error.message, "error");
+  } finally {
+    $("prepareAnalysisBtn").disabled = false;
+  }
+});
+
+$("queueAnalysisBtn").addEventListener("click", async () => {
+  try {
+    const result = await api("/api/analysis/queue", {});
+    render(result);
+    setNotice("The guided repository audit was added to the queue. Open ChatGPT, choose a conversation, then start.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("findingsList").addEventListener("change", event => {
+  if (event.target.classList.contains("finding-checkbox")) updateSelectedFindingCount();
+});
+
+$("buildFixQueueBtn").addEventListener("click", async () => {
+  const findingIds = Array.from($("findingsList").querySelectorAll(".finding-checkbox:checked")).map(input => input.value);
+  if (!findingIds.length) return;
+  if (!confirm("Replace the current queue with " + findingIds.length + " selected correction task(s)?")) return;
+  try {
+    const result = await api("/api/analysis/fixes", { findingIds });
+    render(result);
+    setNotice("Correction queue created from the selected findings. Review the tasks, then start the queue.", "success");
+    window.scrollTo({ top: 0, behavior: "smooth" });
   } catch (error) {
     setNotice(error.message, "error");
   }
