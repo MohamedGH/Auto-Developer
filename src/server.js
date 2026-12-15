@@ -100,7 +100,7 @@ function log(event) {
 
 function publicState() {
   const safeAnalysis = state.analysis ? { ...state.analysis } : null;
-  if (safeAnalysis) delete safeAnalysis.workspacePath;
+  if (safeAnalysis) { delete safeAnalysis.workspacePath; delete safeAnalysis.promptPath; }
   return { ...state, analysis: safeAnalysis, sessionToken };
 }
 
@@ -222,6 +222,7 @@ app.post("/api/analysis/queue", (req, res) => {
   state.queue = [{
     id: crypto.randomUUID(),
     kind: "analysis",
+    label: "Repository audit: " + state.analysis.repository,
     text: prompt,
     status: "pending",
     response: "",
@@ -259,6 +260,7 @@ app.post("/api/analysis/fixes", (req, res) => {
     return {
       id: crypto.randomUUID(),
       kind: "fix",
+      label: "[" + finding.severity.toUpperCase() + "] " + finding.title,
       findingId: finding.id,
       category: finding.category,
       severity: finding.severity,
@@ -488,8 +490,13 @@ app.get("/api/report", (_req, res) => {
       try { return JSON.parse(line); } catch { return null; }
     }).filter(Boolean)
     : [];
+  const reportState = { ...state, analysis: state.analysis ? { ...state.analysis } : null };
+  if (reportState.analysis) {
+    delete reportState.analysis.workspacePath;
+    delete reportState.analysis.promptPath;
+  }
   res.set("Content-Disposition", 'attachment; filename="auto-developer-report.json"');
-  res.json({ exportedAt: new Date().toISOString(), state, history });
+  res.json({ exportedAt: new Date().toISOString(), state: reportState, history });
 });
 
 const server = app.listen(PORT, HOST, () => {
