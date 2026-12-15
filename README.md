@@ -79,3 +79,31 @@ Limits: 200 prompts per queue; 30,000 characters per prompt.
 **Port 3210 is already in use:** In PowerShell, run \`$env:PORT=3211; npm start\`, then open \`http://127.0.0.1:3211\`.
 
 **Application restarts during a run:** Reload the dashboard, inspect the marked failed step in ChatGPT, and retry only after confirming whether it was already handled.
+
+
+## Guided repository analysis (v1.2)
+
+The dashboard can inspect a GitHub repository locally and build a targeted audit prompt.
+
+1. Enter an HTTPS GitHub repository URL and branch.
+2. Select one or more audit areas: bugs, security, performance, UX, accessibility, architecture, reliability, tests, and maintainability.
+3. Click Scan repository & prepare audit. Auto Developer clones the repository with Git (shallow clone), skips generated/dependency directories, excludes credential files, detects selected static-risk patterns, and prepares a bounded source snapshot.
+4. Review the scan summary and static indicators. These indicators are leads for review, not confirmed vulnerabilities.
+5. Click Add audit to ChatGPT queue, open ChatGPT, choose a conversation, and start the queue.
+6. When ChatGPT returns the structured findings block, review the findings and select the ones you want to address.
+7. Click Build correction queue. Each selected finding becomes a separate prompt with evidence and a source excerpt, then can be run sequentially.
+
+### Repository access and privacy
+
+- Git must be installed and available on PATH.
+- Public repositories can be cloned directly. For private repositories, authenticate with Git Credential Manager before starting the scan; never paste a personal access token into the repository URL.
+- A shallow repository clone is stored locally in the workspaces folder. It is not added to the ChatGPT prompt in full.
+- The analysis prompt contains a bounded selection of source/configuration excerpts (up to 28 files and roughly 48,000 characters). Credential files such as .env, private keys and credential stores are excluded, and obvious inline credential literals are redacted.
+- The selected excerpts are sent to ChatGPT when the audit prompt is run. Do not scan code you are not authorized to share with your ChatGPT account.
+- Static checks are heuristic and can produce false positives. ChatGPT must verify findings against the supplied code. Findings marked needs_review should be checked before correction.
+- Auto Developer does not execute the target repository's code during the static scan. Runtime behavior, dependency vulnerability databases, and deployment configuration may require additional checks.
+- Correction prompts are generated from selected findings, but this browser automation does not itself edit local files or push commits. Only claim modifications or GitHub changes when the connected ChatGPT workflow actually confirms them.
+
+### Analysis result format
+
+The analysis prompt asks ChatGPT to emit one AUTO_DEVELOPER_FINDINGS JSON block. Auto Developer parses up to 25 findings with category, severity, confidence, status, file, line, evidence, impact, recommended correction and regression test. If the block is missing or invalid, the full ChatGPT response remains in the queue history for manual review.
