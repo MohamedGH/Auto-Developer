@@ -3,6 +3,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const { AutomationRunner } = require("./automation");
+const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt } = require("./analysis");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -30,6 +31,7 @@ function defaultState() {
     lastError: null,
     startedAt: null,
     finishedAt: null,
+    analysis: null,
     settings: { ...DEFAULT_SETTINGS }
   };
 }
@@ -97,7 +99,9 @@ function log(event) {
 }
 
 function publicState() {
-  return { ...state, sessionToken };
+  const safeAnalysis = state.analysis ? { ...state.analysis } : null;
+  if (safeAnalysis) delete safeAnalysis.workspacePath;
+  return { ...state, analysis: safeAnalysis, sessionToken };
 }
 
 function clamp(value, min, max, fallback) {
@@ -133,6 +137,161 @@ app.use(express.static(path.join(__dirname, "..", "public"), {
 }));
 
 app.get("/api/state", (_req, res) => res.json(publicState()));
+
+
+
+app.post("/api/analysis/prepare", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the current automation before preparing a new repository analysis." });
+  }
+  const input = req.body || {};
+  const categories = Array.isArray(input.categories) ? input.categories : CATEGORIES;
+  state.analysis = {
+    status: "scanning",
+    repoUrl: String(input.repoUrl || ""),
+    branch: String(input.branch || ""),
+    categories,
+    findings: [],
+    startedAt: new Date().toISOString()
+  };
+  persist();
+
+  try {
+    const result = await prepareRepositoryAnalysis({
+      repoUrl: input.repoUrl,
+      branch: input.branch,
+      categories,
+      workspaceBase: path.join(__dirname, "..", "workspaces")
+    });
+    const promptPath = path.join(DATA_DIR, "analysis-" + result.id + ".prompt.txt");
+    fs.writeFileSync(promptPath, result.prompt, "utf8");
+
+    state.analysis = {
+      id: result.id,
+      repository: result.repository,
+      repoUrl: result.repoUrl,
+      branch: result.branch,
+      categories: result.categories,
+      workspacePath: result.workspacePath,
+      promptPath,
+      summary: result.summary,
+      indicators: result.indicators,
+      findings: [],
+      categoryCoverage: [],
+      reportSummary: "",
+      status: "prepared",
+      createdAt: new Date().toISOString()
+    };
+    persist();
+    log({
+      type: "repository_analysis_prepared",
+      repository: result.repository,
+      branch: result.branch,
+      categories: result.categories,
+      fileCount: result.summary.fileCount,
+      heuristicCount: result.indicators.length
+    });
+    res.json(publicState());
+  } catch (error) {
+    state.analysis = {
+      ...(state.analysis || {}),
+      status: "error",
+      error: error.message,
+      finishedAt: new Date().toISOString()
+    };
+    persist();
+    log({ type: "repository_analysis_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/analysis/queue", (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "Stop the current automation before replacing the queue." });
+  }
+  if (!state.analysis || state.analysis.status !== "prepared" || !state.analysis.promptPath) {
+    return res.status(409).json({ error: "Prepare a repository analysis first." });
+  }
+  let prompt;
+  try {
+    prompt = fs.readFileSync(state.analysis.promptPath, "utf8");
+  } catch {
+    return res.status(500).json({ error: "The saved analysis prompt is unavailable. Prepare the analysis again." });
+  }
+
+  state.queue = [{
+    id: crypto.randomUUID(),
+    kind: "analysis",
+    text: prompt,
+    status: "pending",
+    response: "",
+    error: null,
+    attempts: 0,
+    index: 0
+  }];
+  state.currentIndex = 0;
+  state.completed = 0;
+  state.currentPrompt = null;
+  state.lastError = null;
+  state.startedAt = null;
+  state.finishedAt = null;
+  state.status = "idle";
+  state.analysis.status = "queued";
+  persist();
+  log({ type: "analysis_added_to_queue", repository: state.analysis.repository });
+  res.json(publicState());
+});
+
+app.post("/api/analysis/fixes", (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "Stop the current automation before building a correction queue." });
+  }
+  if (!state.analysis || !Array.isArray(state.analysis.findings) || !state.analysis.workspacePath) {
+    return res.status(409).json({ error: "Complete a repository analysis before creating correction tasks." });
+  }
+
+  const selectedIds = Array.isArray(req.body && req.body.findingIds) ? req.body.findingIds : [];
+  const selected = state.analysis.findings.filter(finding => selectedIds.includes(finding.id));
+  if (!selected.length) return res.status(400).json({ error: "Select at least one finding to correct." });
+
+  state.queue = selected.map((finding, index) => {
+    const excerpt = readFileExcerpt(state.analysis.workspacePath, finding.file, finding.line);
+    return {
+      id: crypto.randomUUID(),
+      kind: "fix",
+      findingId: finding.id,
+      category: finding.category,
+      severity: finding.severity,
+      text: buildFixPrompt({
+        repository: state.analysis.repository,
+        branch: state.analysis.branch,
+        finding,
+        excerpt
+      }),
+      status: "pending",
+      response: "",
+      error: null,
+      attempts: 0,
+      index
+    };
+  });
+
+  state.currentIndex = 0;
+  state.completed = 0;
+  state.currentPrompt = null;
+  state.lastError = null;
+  state.startedAt = null;
+  state.finishedAt = null;
+  state.status = "idle";
+  state.analysis.status = "fixes_queued";
+  persist();
+  log({
+    type: "analysis_fixes_queued",
+    repository: state.analysis.repository,
+    findingIds: selected.map(finding => finding.id)
+  });
+  res.json(publicState());
+});
 
 app.get("/api/history", (_req, res) => {
   if (!fs.existsSync(HISTORY_FILE)) return res.json([]);
