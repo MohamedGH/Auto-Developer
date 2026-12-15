@@ -1,6 +1,7 @@
 const path = require("path");
 const fs = require("fs");
 const { chromium } = require("playwright");
+const { parseStructuredFindings } = require("./analysis");
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -301,6 +302,25 @@ class AutomationRunner {
           item.response = response;
           item.status = "completed";
           item.error = null;
+
+          if (item.kind === "analysis" && this.state.analysis) {
+            try {
+              const report = parseStructuredFindings(response);
+              this.state.analysis.findings = report.findings;
+              this.state.analysis.categoryCoverage = report.categoryCoverage;
+              this.state.analysis.reportSummary = report.summary;
+              this.state.analysis.status = "review";
+              this.state.analysis.parseError = null;
+              this.state.analysis.completedAt = new Date().toISOString();
+              this.log({ type: "analysis_report_parsed", findings: report.findings.length });
+            } catch (parseError) {
+              this.state.analysis.findings = [];
+              this.state.analysis.status = "unparsed";
+              this.state.analysis.parseError = parseError.message;
+              this.log({ type: "analysis_report_unparsed", message: parseError.message });
+            }
+          }
+
           this.state.completed = this.state.queue.filter(p => p.status === "completed").length;
           this.state.currentIndex = i + 1;
           this.state.currentPrompt = null;
