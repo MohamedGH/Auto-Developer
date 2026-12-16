@@ -59,6 +59,9 @@ function statusLabel(status) {
 
 function renderQueue(queue) {
   const opened = new Set(Array.from($("queueList").querySelectorAll("details[open]")).map(node => node.dataset.itemId));
+  const existingPatchBoxes = Array.from($("queueList").querySelectorAll(".patch-checkbox"));
+  const selectedPatches = new Set(existingPatchBoxes.filter(input => input.checked).map(input => input.value));
+  const hadPatchBoxes = existingPatchBoxes.length > 0;
   if (!queue.length) {
     $("queueList").innerHTML = '<div class="empty-state">Load a prompt queue to see its steps here.</div>';
     return;
@@ -66,7 +69,17 @@ function renderQueue(queue) {
   $("queueList").innerHTML = queue.map((item, index) => {
     const badge = '<span class="task-status ' + escapeHtml(item.status) + '">' + escapeHtml(statusLabel(item.status)) + '</span>';
     let detail = "";
-    if (item.response) detail = '<div class="task-output"><strong>ChatGPT response</strong><pre>' + escapeHtml(item.response) + '</pre></div>';
+    if (item.kind === "fix") {
+      if (item.patchStatus === "ready") {
+        const checked = hadPatchBoxes ? selectedPatches.has(item.id) : true;
+        detail += '<label class="patch-select"><input class="patch-checkbox" type="checkbox" value="' + escapeHtml(item.id) + '"' + (checked ? " checked" : "") + '> Include this generated patch</label>';
+        detail += '<div class="patch-ready">Unified diff ready · ' + escapeHtml((item.patchFiles || []).length) + ' file(s)</div>';
+        detail += '<details class="patch-preview"><summary>Preview generated diff</summary><pre>' + escapeHtml(item.patch || "") + '</pre></details>';
+      } else if (item.status === "completed") {
+        detail += '<div class="task-error"><strong>No valid patch extracted</strong><p>' + escapeHtml(item.patchError || "The response did not contain a valid unified patch.") + '</p></div>';
+      }
+    }
+    if (item.response) detail += '<div class="task-output"><strong>ChatGPT response</strong><pre>' + escapeHtml(item.response) + '</pre></div>';
     if (item.error) detail += '<div class="task-error"><strong>Needs attention</strong><p>' + escapeHtml(item.error) + '</p></div>';
     const retry = item.status === "error"
       ? '<button class="tiny-button" data-retry-id="' + escapeHtml(item.id) + '">Retry this step</button>'
@@ -90,6 +103,80 @@ function renderQueue(queue) {
       }
     });
   });
+}
+
+function renderFixPipeline(pipeline, queue) {
+  const panel = $("fixPipelinePanel");
+  const fixItems = (queue || []).filter(item => item.kind === "fix");
+  panel.hidden = !fixItems.length && !pipeline;
+  if (panel.hidden) return;
+
+  const readyItems = fixItems.filter(item => item.status === "completed" && item.patchStatus === "ready");
+  const currentSelection = Array.from($("queueList").querySelectorAll(".patch-checkbox:checked")).map(input => input.value);
+  const selectedIds = currentSelection.length ? currentSelection : readyItems.map(item => item.id);
+  $("selectedPatchCount").textContent = selectedIds.length + " valid patch(es) selected";
+  $("applyPatchesBtn").disabled = !selectedIds.length || Boolean(pipeline && pipeline.status !== "none" && pipeline.status !== "patch_failed");
+  $("applyPatchesBtn").textContent = pipeline && pipeline.status === "applied"
+    ? "Patches applied locally"
+    : "Apply selected patches locally";
+  $("applyPatchesBtn").disabled = $("applyPatchesBtn").disabled || !readyItems.length || (pipeline && ["applied","checks_passed","checks_failed","checks_skipped","pushed"].includes(pipeline.status));
+
+  const statusLabels = {
+    applied: "Patch applied locally. Review changed files and choose validation checks.",
+    checks_passed: "All selected automated checks passed. The repository is ready for explicit publication.",
+    checks_failed: "One or more checks failed. Fix the issue or regenerate the correction before publishing.",
+    checks_skipped: "You explicitly accepted publication without automated checks.",
+    pushed: "Changes were committed and pushed successfully.",
+    patch_failed: "Patch application failed. The local repository was not changed."
+  };
+  if (!pipeline) {
+    $("fixPipelineBadge").textContent = readyItems.length ? "Patches ready" : "Awaiting patches";
+    $("fixPipelineStatus").textContent = readyItems.length
+      ? "ChatGPT returned " + readyItems.length + " valid unified diff(s). Select the patches you want to apply."
+      : "Complete one or more correction tasks in ChatGPT. Each response must contain an AUTO_DEVELOPER_PATCH unified diff.";
+    $("validationSection").hidden = true;
+    $("publishSection").hidden = true;
+    return;
+  }
+
+  $("fixPipelineBadge").textContent = String(pipeline.status || "pending").replace(/_/g, " ");
+  $("fixPipelineStatus").textContent = statusLabels[pipeline.status] || pipeline.checkError || pipeline.pushError || "Patch workflow status: " + pipeline.status;
+  $("pipelineFiles").innerHTML = (pipeline.changedFiles || []).map(file =>
+    '<div class="pipeline-file"><span class="task-status completed">changed</span><code>' + escapeHtml(file) + '</code></div>'
+  ).join("");
+
+  const showValidation = ["applied","checks_passed","checks_failed","checks_skipped","pushed"].includes(pipeline.status);
+  $("validationSection").hidden = !showValidation;
+  const checks = (pipeline.availableChecks || []).filter(command => !command.unavailable);
+  $("validationChecks").innerHTML = checks.length
+    ? checks.map(command => '<div class="validation-command"><icon name="terminal" size="xs"></icon><code>' + escapeHtml(command.label) + '</code></div>').join("")
+    : '<div class="empty-state">No recognized test, lint, type-check or build command was found.</div>';
+  $("runChecksBtn").hidden = checks.length === 0;
+  $("runChecksBtn").disabled = !["applied","checks_failed"].includes(pipeline.status);
+  $("skipChecksArea").hidden = checks.length > 0 || !["applied","checks_failed"].includes(pipeline.status);
+
+  const results = pipeline.checkResults || [];
+  $("validationResults").innerHTML = results.map(result =>
+    '<div class="validation-result"><span class="task-status ' + (result.status === "passed" ? "completed" : "error") + '">' +
+    escapeHtml(result.status) + '</span><b>' + escapeHtml(result.label) + '</b>' +
+    (result.output ? '<details><summary>Show output</summary><pre>' + escapeHtml(result.output) + '</pre></details>' : '') +
+    '</div>'
+  ).join("");
+
+  const canPublish = pipeline.status === "checks_passed" || pipeline.status === "checks_skipped";
+  $("publishSection").hidden = !canPublish && pipeline.status !== "pushed";
+  const branch = (lastState && lastState.analysis && lastState.analysis.branch) || "main";
+  $("pushPhrase").textContent = pipeline.status === "checks_skipped" ? "PUSH TO " + branch + " (NO TESTS)" : "PUSH TO " + branch;
+  const phrase = pipeline.status === "checks_skipped" ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
+  $("pushConfirmation").placeholder = phrase;
+  if (document.activeElement !== $("pushConfirmation")) $("pushConfirmation").value = "";
+  $("pushFixesBtn").disabled = !canPublish || $("pushConfirmation").value !== phrase;
+  if (pipeline.status === "pushed" && pipeline.push) {
+    $("pushResult").innerHTML = 'Commit <code>' + escapeHtml(pipeline.push.commit) + '</code> pushed to <b>' + escapeHtml(pipeline.push.branch) + '</b>.';
+    $("pushFixesBtn").disabled = true;
+  } else {
+    $("pushResult").textContent = pipeline.pushError || "";
+  }
 }
 
 
@@ -219,6 +306,7 @@ function render(state) {
   }
   renderQueue(queue);
   renderAnalysis(state.analysis);
+  renderFixPipeline(state.analysis && state.analysis.patchPipeline, queue);
 
   if (browserStatus === "ready" && state.status === "idle") {
     setNotice("ChatGPT is ready. Select the conversation in the browser, then start the queue.", "success");
@@ -424,6 +512,81 @@ $("buildFixQueueBtn").addEventListener("click", async () => {
     window.scrollTo({ top: 0, behavior: "smooth" });
   } catch (error) {
     setNotice(error.message, "error");
+  }
+});
+
+
+
+$("queueList").addEventListener("change", event => {
+  if (event.target.classList.contains("patch-checkbox")) {
+    renderFixPipeline(lastState && lastState.analysis && lastState.analysis.patchPipeline, lastState && lastState.queue);
+  }
+});
+
+$("applyPatchesBtn").addEventListener("click", async () => {
+  const itemIds = Array.from($("queueList").querySelectorAll(".patch-checkbox:checked")).map(input => input.value);
+  if (!itemIds.length) return;
+  if (!confirm("Apply " + itemIds.length + " selected unified patch(es) to the local repository clone? The application will check file paths and patch applicability first.")) return;
+  try {
+    const result = await api("/api/fixes/apply", { itemIds });
+    render(result);
+    setNotice("Selected patches applied to the local clone. Review the file list and run the detected checks.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("runChecksBtn").addEventListener("click", async () => {
+  const commands = (lastState && lastState.analysis && lastState.analysis.patchPipeline && lastState.analysis.patchPipeline.availableChecks) || [];
+  const labels = commands.filter(command => !command.unavailable).map(command => command.label);
+  if (!labels.length) return;
+  if (!confirm("These project-defined commands may execute repository code:\n\n" + labels.join("\n") + "\n\nRun all listed checks now?")) return;
+  try {
+    const result = await api("/api/fixes/checks", { confirm: true, commandIds: commands.filter(command => !command.unavailable).map(command => command.id) });
+    render(result);
+    setNotice(result.analysis.patchPipeline.testsPassed ? "All selected checks passed." : "Validation failed. Review each command's output before proceeding.", result.analysis.patchPipeline.testsPassed ? "success" : "error");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  }
+});
+
+$("skipChecksBtn").addEventListener("click", async () => {
+  if (!confirm("No automated validation command was detected. Accept the risk of publishing without automated tests?")) return;
+  try {
+    const result = await api("/api/fixes/checks", { confirm: true, skipNoChecks: true, confirmation: "I ACCEPT NO AUTOMATED TESTS" });
+    render(result);
+    setNotice("No-tests override recorded. Publication still requires typing the exact branch confirmation.", "warning");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("pushConfirmation").addEventListener("input", () => {
+  const pipeline = lastState && lastState.analysis && lastState.analysis.patchPipeline;
+  const branch = (lastState && lastState.analysis && lastState.analysis.branch) || "main";
+  const expected = pipeline && pipeline.status === "checks_skipped" ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
+  $("pushFixesBtn").disabled = $("pushConfirmation").value !== expected || !pipeline || !["checks_passed","checks_skipped"].includes(pipeline.status);
+});
+
+$("pushFixesBtn").addEventListener("click", async () => {
+  const pipeline = lastState && lastState.analysis && lastState.analysis.patchPipeline;
+  if (!pipeline) return;
+  const branch = lastState.analysis.branch || "main";
+  const expected = pipeline.status === "checks_skipped" ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
+  if ($("pushConfirmation").value !== expected) {
+    setNotice("The confirmation phrase does not match the target branch.", "warning");
+    return;
+  }
+  if (!confirm("Commit the selected local changes and push them directly to " + branch + "? The remote branch will be checked against the analyzed base commit first.")) return;
+  $("pushFixesBtn").disabled = true;
+  try {
+    const result = await api("/api/fixes/push", { confirmation: expected });
+    render(result);
+    setNotice("Validated changes were committed and pushed to " + branch + ".", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
   }
 });
 
