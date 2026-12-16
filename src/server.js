@@ -4,6 +4,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const { AutomationRunner } = require("./automation");
 const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt } = require("./analysis");
+const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, commitAndPush } = require("./fix-pipeline");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -171,12 +172,14 @@ app.post("/api/analysis/prepare", async (req, res) => {
       repository: result.repository,
       repoUrl: result.repoUrl,
       branch: result.branch,
+      baseCommit: result.baseCommit,
       categories: result.categories,
       workspacePath: result.workspacePath,
       promptPath,
       summary: result.summary,
       indicators: result.indicators,
       findings: [],
+      patchPipeline: null,
       categoryCoverage: [],
       reportSummary: "",
       status: "prepared",
@@ -293,6 +296,144 @@ app.post("/api/analysis/fixes", (req, res) => {
     findingIds: selected.map(finding => finding.id)
   });
   res.json(publicState());
+});
+
+
+
+app.post("/api/fixes/apply", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the prompt runner before applying code patches." });
+  }
+  if (!state.analysis || !state.analysis.workspacePath || !state.analysis.baseCommit) {
+    return res.status(409).json({ error: "Run a repository analysis first." });
+  }
+  const selectedIds = Array.isArray(req.body && req.body.itemIds) ? req.body.itemIds : [];
+  const patchItems = state.queue.filter(item =>
+    selectedIds.includes(item.id) &&
+    item.kind === "fix" &&
+    item.status === "completed" &&
+    item.patchStatus === "ready" &&
+    typeof item.patch === "string"
+  );
+  if (!patchItems.length) {
+    return res.status(400).json({ error: "Select at least one completed correction with a valid unified patch." });
+  }
+
+  try {
+    const applied = await applyUnifiedPatches({
+      workspacePath: state.analysis.workspacePath,
+      patchItems,
+      dataDir: DATA_DIR,
+      baseCommit: state.analysis.baseCommit
+    });
+    const commands = detectValidationCommands(state.analysis.workspacePath);
+    state.analysis.patchPipeline = {
+      status: "applied",
+      selectedItemIds: patchItems.map(item => item.id),
+      patchPath: applied.patchPath,
+      baseCommit: applied.baseCommit,
+      changedFiles: applied.changedFiles,
+      appliedAt: new Date().toISOString(),
+      availableChecks: commands,
+      checkResults: [],
+      testsPassed: null,
+      push: null
+    };
+    state.analysis.status = "patch_applied";
+    persist();
+    log({
+      type: "fix_patches_applied",
+      repository: state.analysis.repository,
+      findingIds: patchItems.map(item => item.findingId),
+      files: applied.changedFiles
+    });
+    res.json(publicState());
+  } catch (error) {
+    log({ type: "fix_patch_apply_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/fixes/checks", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the prompt runner before running project checks." });
+  }
+  const pipeline = state.analysis && state.analysis.patchPipeline;
+  if (!pipeline || pipeline.status !== "applied") {
+    return res.status(409).json({ error: "Apply one or more correction patches first." });
+  }
+  if (!req.body || req.body.confirm !== true) {
+    return res.status(400).json({ error: "Explicit confirmation is required before executing repository-defined test scripts." });
+  }
+
+  const commands = detectValidationCommands(state.analysis.workspacePath);
+  const approvedIds = Array.isArray(req.body.commandIds) ? req.body.commandIds : [];
+  try {
+    const result = await runValidationCommands({
+      workspacePath: state.analysis.workspacePath,
+      commands,
+      approvedIds
+    });
+    pipeline.availableChecks = commands;
+    pipeline.checkResults = result.results;
+    pipeline.testsPassed = result.passed;
+    pipeline.testsFinishedAt = result.finishedAt;
+    pipeline.status = result.passed ? "checks_passed" : "checks_failed";
+    state.analysis.status = pipeline.status;
+    persist();
+    log({
+      type: "fix_validation_finished",
+      passed: result.passed,
+      checks: result.results.map(item => ({ id: item.id, status: item.status }))
+    });
+    res.json(publicState());
+  } catch (error) {
+    pipeline.status = "checks_failed";
+    pipeline.testsPassed = false;
+    pipeline.checkError = error.message;
+    state.analysis.status = "checks_failed";
+    persist();
+    log({ type: "fix_validation_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/fixes/push", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the prompt runner before publishing changes." });
+  }
+  const pipeline = state.analysis && state.analysis.patchPipeline;
+  if (!pipeline || pipeline.status !== "checks_passed" || pipeline.testsPassed !== true) {
+    return res.status(409).json({ error: "All selected project checks must pass before publishing." });
+  }
+
+  try {
+    const result = await commitAndPush({
+      workspacePath: state.analysis.workspacePath,
+      branch: state.analysis.branch,
+      baseCommit: pipeline.baseCommit,
+      changedFiles: pipeline.changedFiles,
+      testsPassed: pipeline.testsPassed,
+      confirmation: String(req.body && req.body.confirmation || "")
+    });
+    pipeline.status = "pushed";
+    pipeline.push = result;
+    state.analysis.status = "pushed";
+    persist();
+    log({
+      type: "fixes_pushed",
+      repository: state.analysis.repository,
+      branch: result.branch,
+      commit: result.commit,
+      files: result.files
+    });
+    res.json(publicState());
+  } catch (error) {
+    pipeline.pushError = error.message;
+    persist();
+    log({ type: "fix_push_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  }
 });
 
 app.get("/api/history", (_req, res) => {
