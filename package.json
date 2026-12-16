@@ -1,15 +1,15 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "private": true,
-  "description": "Guided repository analysis and sequential ChatGPT browser automation",
+  "description": "Guided repository analysis, ChatGPT patch generation and guarded local validation",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/automation.js && node --check src/analysis.js && node --check public/app.js",
+    "check": "node --check src/server.js && node --check src/automation.js && node --check src/analysis.js && node --check src/fix-pipeline.js && node --check public/app.js",
     "test": "node --test src/*.test.js"
   },
   "dependencies": {

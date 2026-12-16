@@ -58,7 +58,7 @@ Limits: 200 prompts per queue; 30,000 characters per prompt.
 - If the application exits while a prompt is running, it marks that prompt as interrupted and requires manual review. It does **not** automatically re-send the prompt, because the message may already have reached ChatGPT.
 - Before retrying an interrupted or timed-out prompt, inspect the ChatGPT conversation to avoid duplicate work.
 - The response detector checks for a new assistant message and stable text over multiple polling intervals. ChatGPT's website markup can change, so the first live run should be supervised.
-- The app does not directly edit local repository files, execute project tests, or push Git commits. It automates the prompt-and-response stage only.
+- The guided correction workflow can apply ChatGPT-generated unified patches to the local repository clone, run explicitly approved checks, and push only after separate branch confirmation and remote-head verification.
 
 ## Security notes
 
@@ -107,3 +107,27 @@ The dashboard can inspect a GitHub repository locally and build a targeted audit
 ### Analysis result format
 
 The analysis prompt asks ChatGPT to emit one AUTO_DEVELOPER_FINDINGS JSON block. Auto Developer parses up to 25 findings with category, severity, confidence, status, file, line, evidence, impact, recommended correction and regression test. If the block is missing or invalid, the full ChatGPT response remains in the queue history for manual review.
+
+
+## Patch application and guarded publication (v1.3)
+
+A completed correction prompt asks ChatGPT to return a standard unified Git diff inside an AUTO_DEVELOPER_PATCH marker. Auto Developer extracts and validates that patch before displaying it for selection.
+
+1. Complete one or more correction prompts in ChatGPT.
+2. Expand each correction step and inspect its generated diff. Select only the patches you want to apply.
+3. Click Apply selected patches locally. The app verifies the analyzed base commit, requires a clean worktree, rejects path traversal, protected folders, sensitive files, binary patches, symlink changes and GitHub workflow changes, then runs git apply --check before applying.
+4. Review the changed file list.
+5. Click I authorize these checks — run all. This executes the recognized project-defined check/lint/typecheck/test/build scripts (or supported Go, Rust and Python tests). These commands can execute repository code, so review the repository and authorize them deliberately.
+6. Publication is enabled only after all detected checks pass. If no supported checks exist, the application requires a separate explicit acknowledgement before allowing a no-tests publication.
+7. Type the exact confirmation phrase for the analyzed branch. The app fetches the remote branch and refuses to push if its head differs from the commit used for the scan. It stages only the paths in the selected patch, checks the staged diff, commits, then pushes to the same branch.
+
+### Important limitations and safeguards
+
+- Patch generation is an AI proposal, not proof that the code is correct. Review the diff before applying it.
+- Applying a patch changes only the local clone in the workspaces folder, not the original repository working copy.
+- The GitHub push requires Git to be installed and authenticated through the normal Git credential manager. No token is stored in this application.
+- The application uses the repository's declared test scripts. These are executable code; confirmation is required before they run.
+- A failed test blocks normal publication. The no-tests override is available only when no supported automated command is detected, and requires a separate explicit acknowledgement.
+- The remote branch must still point to the exact commit used for analysis. If it moved, the push is refused and a fresh scan is required.
+- The app does not force-push, does not overwrite remote commits, and does not automatically retry uncertain pushes.
+- The patch parser rejects protected/sensitive paths, binary content, symlink changes and GitHub workflow changes. Review every diff, especially changes to manifests and build scripts.

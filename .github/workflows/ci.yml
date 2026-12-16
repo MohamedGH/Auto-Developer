@@ -20,5 +20,5 @@ jobs:
         run: npm install
       - name: Check JavaScript syntax
         run: npm run check
-      - name: Run analysis utility tests
+      - name: Run unit tests
         run: npm test

@@ -398,10 +398,10 @@ function buildFixPrompt({ repository, branch, finding, excerpt }) {
     "1. Re-open the actual target file and verify that the finding still exists. If it is false positive, do not change unrelated code; explain why.",
     "2. Implement the smallest correct fix consistent with project conventions.",
     "3. Add or update a focused regression test. Do not weaken or delete existing tests.",
-    "4. Run relevant tests and available lint/build checks. Report exact commands and results.",
-    "5. Summarize changed files, behavior, test results, and remaining risks.",
-    "6. Do not claim files changed, tests passed, or GitHub was updated unless confirmed. Do not commit or push unless explicitly requested.",
-    "7. When implementing this finding, return a complete standard unified Git diff (git diff format, including diff --git, ---/+++, and @@ hunk headers) inside exactly one <AUTO_DEVELOPER_PATCH> block.",
+    "4. You are only producing a patch proposal in this ChatGPT conversation. Do not claim that files were changed or that tests were executed.",
+    "5. Summarize the intended change and identify the tests that the local application should run after applying the patch.",
+    "6. Do not claim GitHub was updated, do not commit, and do not push.",
+    "7. Return a complete standard unified Git diff (git diff format, including diff --git, ---/+++, and @@ hunk headers) inside exactly one <AUTO_DEVELOPER_PATCH> block.",
     "8. Put the patch in a diff code fence inside that marker. If the finding is false positive or no safe correction is possible, return an empty marker and explain why. Do not put explanatory prose inside the diff fence."
   ].join("\n");
 }
