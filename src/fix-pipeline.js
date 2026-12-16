@@ -15,6 +15,7 @@ function safeRepoPath(value) {
   const lower = normalized.toLowerCase();
   if (parts.some(part => PROTECTED.has(part.toLowerCase())) ||
       parts.some(part => part.toLowerCase() === ".env" || part.toLowerCase().startsWith(".env.") || part.toLowerCase() === ".npmrc" || part.toLowerCase().startsWith("credentials") || part.toLowerCase() === "id_rsa" || part.toLowerCase() === "id_ed25519") ||
+      lower.startsWith(".github/workflows/") || lower.startsWith(".github/actions/") ||
       /\.(pem|key|p12|pfx|keystore)$/i.test(lower)) {
     throw new Error("Patch attempts to modify a protected or sensitive path: " + normalized);
   }
@@ -209,6 +210,7 @@ async function commitAndPush(input) {
   const expectedConfirmation = input.skipChecks === true ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
   if (input.confirmation !== expectedConfirmation) throw new Error("Confirmation text must exactly match: " + expectedConfirmation);
   if (!input.testsPassed && input.skipChecks !== true) throw new Error("Validation checks have not all passed. Fix failures before publishing.");
+  await git(input.workspacePath, ["check-ref-format", "--branch", branch]);
   const files = input.changedFiles || [];
   if (!files.length) throw new Error("No validated changes are available to commit.");
   await assertChangesMatchPatch(input.workspacePath, files);
