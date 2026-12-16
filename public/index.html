@@ -159,6 +159,47 @@
       <div id="queueList" class="queue-list"><div class="empty-state">Load a prompt queue to see its steps here.</div></div>
     </section>
 
+    <section class="panel fix-pipeline-panel" id="fixPipelinePanel" hidden>
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">LOCAL CORRECTION PIPELINE</div>
+          <h2>Apply · validate · publish</h2>
+          <p>Generated patches are reviewed before they touch the local clone. Tests and GitHub push are separate, explicit actions.</p>
+        </div>
+        <span class="analysis-badge" id="fixPipelineBadge">Awaiting patches</span>
+      </div>
+      <div id="fixPipelineStatus" class="pipeline-status">Complete a correction task in ChatGPT to generate a unified patch.</div>
+      <div class="pipeline-action-row">
+        <button class="primary" id="applyPatchesBtn" disabled>Apply selected patches locally</button>
+        <span id="selectedPatchCount" class="analysis-state">0 valid patches selected</span>
+      </div>
+      <div id="pipelineFiles" class="pipeline-files"></div>
+
+      <div id="validationSection" class="validation-section" hidden>
+        <div class="section-head compact">
+          <div><div class="eyebrow">VALIDATION</div><h2>Run repository checks</h2><p>Project-defined scripts can execute code. Review the commands before authorizing them.</p></div>
+        </div>
+        <div id="validationChecks" class="validation-checks"></div>
+        <button class="secondary" id="runChecksBtn">I authorize these checks — run all</button>
+        <div id="validationResults" class="validation-results"></div>
+        <div id="skipChecksArea" class="skip-checks-area" hidden>
+          <p>No supported automated checks were detected. Publishing without tests carries extra risk.</p>
+          <button class="danger" id="skipChecksBtn">Acknowledge and continue without automated checks</button>
+        </div>
+      </div>
+
+      <div id="publishSection" class="publish-section" hidden>
+        <div class="section-head compact">
+          <div><div class="eyebrow">EXPLICIT PUBLICATION</div><h2>Push validated changes</h2><p>Only the files included in the selected patch will be staged. The remote branch must still match the analyzed base commit.</p></div>
+        </div>
+        <label>Type <code id="pushPhrase">PUSH TO main</code> to confirm
+          <input id="pushConfirmation" autocomplete="off" placeholder="Type the exact confirmation phrase">
+        </label>
+        <button class="primary" id="pushFixesBtn" disabled>Commit and push to analyzed branch</button>
+        <div id="pushResult" class="pipeline-status"></div>
+      </div>
+    </section>
+
     <section class="panel">
       <div class="section-head">
         <div><div class="eyebrow">AUDIT TRAIL</div><h2>Execution history</h2><p>Recent prompt submissions, completions, errors and control actions.</p></div>
