@@ -333,6 +333,7 @@ app.post("/api/fixes/apply", async (req, res) => {
       patchPath: applied.patchPath,
       baseCommit: applied.baseCommit,
       changedFiles: applied.changedFiles,
+      fileHashes: applied.fileHashes,
       appliedAt: new Date().toISOString(),
       availableChecks: commands,
       checkResults: [],
@@ -428,6 +429,7 @@ app.post("/api/fixes/push", async (req, res) => {
       branch: state.analysis.branch,
       baseCommit: pipeline.baseCommit,
       changedFiles: pipeline.changedFiles,
+      fileHashes: pipeline.fileHashes,
       testsPassed: pipeline.testsPassed,
       skipChecks: pipeline.testsSkippedConfirmed === true,
       confirmation: String(req.body && req.body.confirmation || "")
