@@ -8,6 +8,7 @@ const {
   safeRepoPath,
   extractUnifiedPatch,
   resolveRepoPath,
+  hashPatchFiles,
   applyUnifiedPatches
 } = require("./fix-pipeline");
 
@@ -92,6 +93,8 @@ test("applies a validated patch to a clean git workspace", async () => {
     });
     assert.equal(result.status, "applied");
     assert.deepEqual(result.changedFiles, ["src/value.js"]);
+    assert.match(result.fileHashes["src/value.js"], /^[a-f0-9]{64}$/);
+    assert.deepEqual(hashPatchFiles(repo, ["src/value.js"]), result.fileHashes);
     assert.equal(fs.readFileSync(path.join(repo, "src", "value.js"), "utf8"), "const value = 2;\n");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
