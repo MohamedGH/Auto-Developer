@@ -359,7 +359,7 @@ app.post("/api/fixes/checks", async (req, res) => {
     return res.status(409).json({ error: "Stop the prompt runner before running project checks." });
   }
   const pipeline = state.analysis && state.analysis.patchPipeline;
-  if (!pipeline || pipeline.status !== "applied") {
+  if (!pipeline || !["applied", "checks_failed"].includes(pipeline.status)) {
     return res.status(409).json({ error: "Apply one or more correction patches first." });
   }
   if (!req.body || req.body.confirm !== true) {
