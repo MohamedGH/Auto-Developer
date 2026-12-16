@@ -34,8 +34,9 @@ function extractUnifiedPatch(response) {
       if (fenced) { body = fenced[1].trim(); break; }
     }
   }
-  if (!body && (source.trim().startsWith("diff --git ") || /^--- a\\/.+\\r?\\n\\+\\+\\+ b\\//.test(source.trim()))) {
-    body = source.trim();
+  const rawSource = source.trim();
+  if (!body && (rawSource.startsWith("diff --git ") || (rawSource.startsWith("--- a/") && rawSource.includes("\n+++ b/")))) {
+    body = rawSource;
   }
   if (!body) throw new Error("ChatGPT did not return an AUTO_DEVELOPER_PATCH block or diff fence.");
   for (const fence of fences) {
