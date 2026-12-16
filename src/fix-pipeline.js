@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
 const { execFile } = require("child_process");
 const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
@@ -95,6 +96,22 @@ async function assertClean(root) {
   if (result.stdout.trim()) throw new Error("The analysis workspace contains existing changes. Refusing to overwrite them: " + result.stdout.trim().slice(0, 800));
 }
 
+function hashPatchFiles(root, files) {
+  const hashes = {};
+  for (const relative of files) {
+    const resolved = resolveRepoPath(root, relative);
+    try {
+      const stat = fs.lstatSync(resolved.target);
+      if (stat.isSymbolicLink() || !stat.isFile()) throw new Error("Patch target is not a regular file: " + relative);
+      hashes[relative] = crypto.createHash("sha256").update(fs.readFileSync(resolved.target)).digest("hex");
+    } catch (error) {
+      if (error.code === "ENOENT") hashes[relative] = "__DELETED__";
+      else throw error;
+    }
+  }
+  return hashes;
+}
+
 async function applyUnifiedPatches(input) {
   const root = input.workspacePath;
   if (!root || !fs.existsSync(root)) throw new Error("The analysis workspace is missing. Run the repository scan again.");
@@ -126,7 +143,7 @@ async function applyUnifiedPatches(input) {
     const statusFiles = status.stdout.split(/\r?\n/).filter(Boolean).map(line => line.slice(3).replace(/^"|"$/g, ""));
     const unexpected = statusFiles.filter(file => !changedFiles.includes(file));
     if (unexpected.length) throw new Error("Patch produced unexpected workspace changes: " + unexpected.join(", "));
-    return { patchPath, changedFiles, baseCommit: head, status: "applied" };
+    return { patchPath, changedFiles, fileHashes: hashPatchFiles(root, changedFiles), baseCommit: head, status: "applied" };
   } catch (error) {
     try { await git(root, ["apply", "--reverse", "--whitespace=nowarn", patchPath]); } catch {}
     throw new Error("Patch was not applied: " + error.message);
@@ -218,6 +235,13 @@ async function commitAndPush(input) {
   const files = input.changedFiles || [];
   if (!files.length) throw new Error("No validated changes are available to commit.");
   await assertChangesMatchPatch(input.workspacePath, files);
+  const expectedHashes = input.fileHashes || {};
+  const actualHashes = hashPatchFiles(input.workspacePath, files);
+  for (const file of files) {
+    if (!expectedHashes[file] || expectedHashes[file] !== actualHashes[file]) {
+      throw new Error("A patched file changed after validation: " + file + ". Re-apply and re-run checks before publishing.");
+    }
+  }
   const head = (await git(input.workspacePath, ["rev-parse", "HEAD"])).stdout.trim();
   if (head !== input.baseCommit) throw new Error("The local HEAD no longer matches the analyzed base commit.");
 
@@ -237,4 +261,4 @@ async function commitAndPush(input) {
   return { status: "pushed", branch, commit, pushedAt: new Date().toISOString(), files: staged };
 }
 
-module.exports = { safeRepoPath, extractUnifiedPatch, resolveRepoPath, applyUnifiedPatches, detectValidationCommands, runValidationCommands, assertChangesMatchPatch, commitAndPush, assertClean };
+module.exports = { safeRepoPath, extractUnifiedPatch, resolveRepoPath, hashPatchFiles, applyUnifiedPatches, detectValidationCommands, runValidationCommands, assertChangesMatchPatch, commitAndPush, assertClean };
