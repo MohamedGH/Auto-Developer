@@ -162,6 +162,9 @@ function detectValidationCommands(root) {
           commands.push({ id: "npm:" + name, label: "npm run " + name, program: "npm", args: ["run", name] });
         }
       }
+      if (fs.existsSync(path.join(root, "package-lock.json")) || fs.existsSync(path.join(root, "npm-shrinkwrap.json"))) {
+        commands.push({ id: "npm:audit", label: "npm audit", program: "npm", args: ["audit"] });
+      }
     } catch {
       commands.push({ id: "manifest:invalid", label: "package.json could not be parsed", unavailable: true });
     }
