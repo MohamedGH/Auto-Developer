@@ -2,6 +2,7 @@ const path = require("path");
 const fs = require("fs");
 const { chromium } = require("playwright");
 const { parseStructuredFindings } = require("./analysis");
+const { extractUnifiedPatch } = require("./fix-pipeline");
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -318,6 +319,23 @@ class AutomationRunner {
               this.state.analysis.status = "unparsed";
               this.state.analysis.parseError = parseError.message;
               this.log({ type: "analysis_report_unparsed", message: parseError.message });
+            }
+          }
+
+          if (item.kind === "fix") {
+            try {
+              const parsedPatch = extractUnifiedPatch(response);
+              item.patch = parsedPatch.patch;
+              item.patchFiles = parsedPatch.files;
+              item.patchStatus = "ready";
+              item.patchError = null;
+              this.log({ type: "fix_patch_ready", findingId: item.findingId, files: parsedPatch.files });
+            } catch (patchError) {
+              item.patch = null;
+              item.patchFiles = [];
+              item.patchStatus = "invalid";
+              item.patchError = patchError.message;
+              this.log({ type: "fix_patch_invalid", findingId: item.findingId, message: patchError.message });
             }
           }
 
