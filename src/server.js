@@ -101,7 +101,7 @@ function log(event) {
 
 function publicState() {
   const safeAnalysis = state.analysis ? { ...state.analysis } : null;
-  if (safeAnalysis) { delete safeAnalysis.workspacePath; delete safeAnalysis.promptPath; }
+  if (safeAnalysis) { delete safeAnalysis.workspacePath; delete safeAnalysis.promptPath; if (safeAnalysis.patchPipeline) delete safeAnalysis.patchPipeline.patchPath; }
   return { ...state, analysis: safeAnalysis, sessionToken };
 }
 
@@ -367,7 +367,22 @@ app.post("/api/fixes/checks", async (req, res) => {
   }
 
   const commands = detectValidationCommands(state.analysis.workspacePath);
-  const approvedIds = Array.isArray(req.body.commandIds) ? req.body.commandIds : [];
+  if (!commands.some(command => !command.unavailable)) {
+    if (req.body.skipNoChecks === true && req.body.confirmation === "I ACCEPT NO AUTOMATED TESTS") {
+      pipeline.availableChecks = [];
+      pipeline.checkResults = [];
+      pipeline.testsPassed = false;
+      pipeline.testsSkippedConfirmed = true;
+      pipeline.status = "checks_skipped";
+      pipeline.testsFinishedAt = new Date().toISOString();
+      state.analysis.status = "checks_skipped";
+      persist();
+      log({ type: "fix_validation_skipped", reason: "No supported automated checks were detected; user explicitly accepted this." });
+      return res.json(publicState());
+    }
+    return res.status(400).json({ error: "No supported automated test command was detected. Explicitly acknowledge this before publishing without automated checks." });
+  }
+  const approvedIds = commands.filter(command => !command.unavailable).map(command => command.id);
   try {
     const result = await runValidationCommands({
       workspacePath: state.analysis.workspacePath,
@@ -403,7 +418,7 @@ app.post("/api/fixes/push", async (req, res) => {
     return res.status(409).json({ error: "Stop the prompt runner before publishing changes." });
   }
   const pipeline = state.analysis && state.analysis.patchPipeline;
-  if (!pipeline || pipeline.status !== "checks_passed" || pipeline.testsPassed !== true) {
+  if (!pipeline || !((pipeline.status === "checks_passed" && pipeline.testsPassed === true) || (pipeline.status === "checks_skipped" && pipeline.testsSkippedConfirmed === true))) {
     return res.status(409).json({ error: "All selected project checks must pass before publishing." });
   }
 
@@ -414,6 +429,7 @@ app.post("/api/fixes/push", async (req, res) => {
       baseCommit: pipeline.baseCommit,
       changedFiles: pipeline.changedFiles,
       testsPassed: pipeline.testsPassed,
+      skipChecks: pipeline.testsSkippedConfirmed === true,
       confirmation: String(req.body && req.body.confirmation || "")
     });
     pipeline.status = "pushed";
@@ -635,6 +651,7 @@ app.get("/api/report", (_req, res) => {
   if (reportState.analysis) {
     delete reportState.analysis.workspacePath;
     delete reportState.analysis.promptPath;
+    if (reportState.analysis.patchPipeline) delete reportState.analysis.patchPipeline.patchPath;
   }
   res.set("Content-Disposition", 'attachment; filename="auto-developer-report.json"');
   res.json({ exportedAt: new Date().toISOString(), state: reportState, history });
