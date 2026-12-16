@@ -167,8 +167,8 @@ function renderFixPipeline(pipeline, queue) {
   const canPublish = pipeline.status === "checks_passed" || pipeline.status === "checks_skipped";
   $("publishSection").hidden = !canPublish && pipeline.status !== "pushed";
   const branch = (lastState && lastState.analysis && lastState.analysis.branch) || "main";
-  $("pushPhrase").textContent = pipeline.status === "checks_skipped" ? "PUSH TO " + branch + " (NO TESTS)" : "PUSH TO " + branch;
   const phrase = pipeline.status === "checks_skipped" ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
+  $("pushPhrase").textContent = phrase;
   $("pushConfirmation").placeholder = phrase;
   if (document.activeElement !== $("pushConfirmation")) $("pushConfirmation").value = "";
   $("pushFixesBtn").disabled = !canPublish || $("pushConfirmation").value !== phrase;
