@@ -112,8 +112,9 @@ function renderFixPipeline(pipeline, queue) {
   if (panel.hidden) return;
 
   const readyItems = fixItems.filter(item => item.status === "completed" && item.patchStatus === "ready");
-  const currentSelection = Array.from($("queueList").querySelectorAll(".patch-checkbox:checked")).map(input => input.value);
-  const selectedIds = currentSelection.length ? currentSelection : readyItems.map(item => item.id);
+  const patchInputs = Array.from($("queueList").querySelectorAll(".patch-checkbox"));
+  const currentSelection = patchInputs.filter(input => input.checked).map(input => input.value);
+  const selectedIds = patchInputs.length ? currentSelection : readyItems.map(item => item.id);
   $("selectedPatchCount").textContent = selectedIds.length + " valid patch(es) selected";
   $("applyPatchesBtn").disabled = !selectedIds.length || Boolean(pipeline && pipeline.status !== "none" && pipeline.status !== "patch_failed");
   $("applyPatchesBtn").textContent = pipeline && pipeline.status === "applied"
