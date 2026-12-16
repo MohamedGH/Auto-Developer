@@ -1,0 +1,218 @@
+const fs = require("fs");
+const path = require("path");
+const { execFile } = require("child_process");
+const { promisify } = require("util");
+const execFileAsync = promisify(execFile);
+
+const PROTECTED = new Set([".git", "node_modules", "browser-profile", "workspaces", "data"]);
+
+function safeRepoPath(value) {
+  if (typeof value !== "string" || !value || value.includes("\0")) throw new Error("Invalid patch path.");
+  const normalized = value.replace(/\\/g, "/");
+  if (normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized)) throw new Error("Absolute patch paths are forbidden.");
+  const parts = normalized.split("/");
+  if (parts.some(part => !part || part === "." || part === "..")) throw new Error("Patch path traversal is forbidden.");
+  const lower = normalized.toLowerCase();
+  if (parts.some(part => PROTECTED.has(part.toLowerCase())) ||
+      parts.some(part => part === ".env" || part.startsWith(".env.") || part === ".npmrc" || part === "credentials.json" || part === "id_rsa" || part === "id_ed25519") ||
+      /\.(pem|key|p12|pfx|keystore)$/i.test(lower)) {
+    throw new Error("Patch attempts to modify a protected or sensitive path: " + normalized);
+  }
+  return normalized;
+}
+
+function extractUnifiedPatch(response) {
+  const source = String(response || "");
+  const marker = source.match(/<AUTO_DEVELOPER_PATCH>\s*([\s\S]*?)\s*<\/AUTO_DEVELOPER_PATCH>/i);
+  let body = marker ? marker[1].trim() : "";
+  const fence = String.fromCharCode(96).repeat(3);
+  if (!body) {
+    const fenceRegex = new RegExp(fence + "(?:diff|patch)\\s*([\\s\\S]*?)" + fence, "i");
+    const fenced = source.match(fenceRegex);
+    if (fenced) body = fenced[1].trim();
+  }
+  if (!body) throw new Error("ChatGPT did not return an AUTO_DEVELOPER_PATCH block or diff fence.");
+  body = body.replace(new RegExp("^" + fence + "(?:diff|patch)?\\s*", "i"), "").replace(new RegExp("\\s*" + fence + "$"), "").trim();
+  if (!body.startsWith("diff --git ") && !/^--- a\/.+\r?\n\+\+\+ b\//.test(body)) throw new Error("The generated patch is not a standard unified Git diff.");
+  if (/^GIT binary patch$/m.test(body) || /^Subproject commit /m.test(body)) throw new Error("Binary patches and submodule changes are not supported.");
+  if (/^(?:new|old) file mode 120000$/m.test(body)) throw new Error("Symbolic-link changes are not allowed.");
+
+  const paths = new Set();
+  let hasHunk = false;
+  for (const line of body.split(/\r?\n/)) {
+    if (/^@@ /.test(line)) hasHunk = true;
+    if (line.startsWith("+++ b/")) paths.add(safeRepoPath(line.slice(6)));
+    if (line.startsWith("--- a/")) paths.add(safeRepoPath(line.slice(6)));
+    if (line.startsWith("diff --git ")) {
+      const match = line.match(/^diff --git a\/(.+) b\/(.+)$/);
+      if (!match) throw new Error("Unsupported Git diff header.");
+      safeRepoPath(match[1]);
+      paths.add(safeRepoPath(match[2]));
+    }
+  }
+  if (!hasHunk || !paths.size) throw new Error("Patch contains no supported file changes.");
+  return { patch: body + "\n", files: Array.from(paths).sort() };
+}
+
+function resolveRepoPath(root, relative) {
+  const safe = safeRepoPath(relative);
+  const target = path.resolve(root, safe);
+  const relation = path.relative(path.resolve(root), target);
+  if (!relation || relation === ".." || relation.startsWith(".." + path.sep) || path.isAbsolute(relation)) throw new Error("Patch path resolves outside the repository.");
+  return { safe, target };
+}
+
+async function git(root, args, timeout) {
+  return execFileAsync("git", ["-C", root, ...args], {
+    timeout: timeout || 60000,
+    maxBuffer: 8 * 1024 * 1024,
+    windowsHide: true
+  });
+}
+
+async function assertClean(root) {
+  const result = await git(root, ["status", "--porcelain", "--untracked-files=all"]);
+  if (result.stdout.trim()) throw new Error("The analysis workspace contains existing changes. Refusing to overwrite them: " + result.stdout.trim().slice(0, 800));
+}
+
+async function applyUnifiedPatches(input) {
+  const root = input.workspacePath;
+  if (!root || !fs.existsSync(root)) throw new Error("The analysis workspace is missing. Run the repository scan again.");
+  if (!Array.isArray(input.patchItems) || !input.patchItems.length) throw new Error("Select at least one valid correction patch.");
+  await assertClean(root);
+  const head = (await git(root, ["rev-parse", "HEAD"])).stdout.trim();
+  if (input.baseCommit && head !== input.baseCommit) throw new Error("The local repository HEAD changed after analysis. Re-scan before applying corrections.");
+
+  const patches = [];
+  const fileSet = new Set();
+  for (const item of input.patchItems) {
+    const parsed = extractUnifiedPatch(item.patch || item.response || "");
+    for (const file of parsed.files) {
+      resolveRepoPath(root, file);
+      fileSet.add(file);
+    }
+    patches.push(parsed.patch);
+  }
+  const changedFiles = Array.from(fileSet).sort();
+  const patchPath = path.join(input.dataDir, "autodeveloper-" + Date.now() + ".patch");
+  fs.mkdirSync(input.dataDir, { recursive: true });
+  fs.writeFileSync(patchPath, patches.join("\n"), { encoding: "utf8", flag: "wx" });
+
+  try {
+    await git(root, ["apply", "--check", "--whitespace=error", patchPath]);
+    await git(root, ["apply", "--whitespace=error", patchPath]);
+    await git(root, ["diff", "--check"]);
+    const status = await git(root, ["status", "--porcelain", "--untracked-files=all"]);
+    const statusFiles = status.stdout.split(/\r?\n/).filter(Boolean).map(line => line.slice(3).replace(/^"|"$/g, ""));
+    const unexpected = statusFiles.filter(file => !changedFiles.includes(file));
+    if (unexpected.length) throw new Error("Patch produced unexpected workspace changes: " + unexpected.join(", "));
+    return { patchPath, changedFiles, baseCommit: head, status: "applied" };
+  } catch (error) {
+    try { await git(root, ["apply", "--reverse", "--whitespace=nowarn", patchPath]); } catch {}
+    throw new Error("Patch was not applied: " + error.message);
+  }
+}
+
+function detectValidationCommands(root) {
+  const commands = [];
+  const packagePath = path.join(root, "package.json");
+  if (fs.existsSync(packagePath)) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(packagePath, "utf8"));
+      const scripts = pkg.scripts || {};
+      for (const name of ["check", "lint", "typecheck", "test", "build"]) {
+        if (typeof scripts[name] === "string" && scripts[name].trim()) {
+          commands.push({ id: "npm:" + name, label: "npm run " + name, program: "npm", args: ["run", name] });
+        }
+      }
+    } catch {
+      commands.push({ id: "manifest:invalid", label: "package.json could not be parsed", unavailable: true });
+    }
+  }
+  if (fs.existsSync(path.join(root, "go.mod"))) commands.push({ id: "go:test", label: "go test ./...", program: "go", args: ["test", "./..."] });
+  if (fs.existsSync(path.join(root, "Cargo.toml"))) {
+    commands.push({ id: "cargo:test", label: "cargo test", program: "cargo", args: ["test"] });
+    commands.push({ id: "cargo:check", label: "cargo check", program: "cargo", args: ["check"] });
+  }
+  if (fs.existsSync(path.join(root, "pyproject.toml")) || fs.existsSync(path.join(root, "pytest.ini")) || fs.existsSync(path.join(root, "tests"))) {
+    commands.push({ id: "python:pytest", label: "python -m pytest", program: "python", args: ["-m", "pytest"] });
+  }
+  return commands;
+}
+
+async function runValidationCommands(input) {
+  const commands = input.commands || [];
+  const approvedIds = input.approvedIds || [];
+  if (!approvedIds.length) throw new Error("Select at least one validation command.");
+  const selected = commands.filter(command => approvedIds.includes(command.id));
+  if (selected.length !== approvedIds.length) throw new Error("One or more selected validation commands are not available.");
+  const results = [];
+  for (const command of selected) {
+    if (command.unavailable) {
+      results.push({ id: command.id, label: command.label, status: "unavailable", exitCode: null, output: "" });
+      continue;
+    }
+    const started = Date.now();
+    const windowsNpm = process.platform === "win32" && command.program === "npm";
+    const program = windowsNpm ? "cmd.exe" : command.program;
+    const args = windowsNpm ? ["/d", "/s", "/c", "npm.cmd " + command.args.map(value => JSON.stringify(value)).join(" ")] : command.args;
+    try {
+      const result = await execFileAsync(program, args, {
+        cwd: input.workspacePath,
+        timeout: 600000,
+        maxBuffer: 8 * 1024 * 1024,
+        windowsHide: true
+      });
+      results.push({ id: command.id, label: command.label, status: "passed", exitCode: 0, durationMs: Date.now() - started, output: String((result.stdout || "") + (result.stderr || "")).slice(-12000) });
+    } catch (error) {
+      results.push({
+        id: command.id,
+        label: command.label,
+        status: error.code === "ETIMEDOUT" ? "timeout" : "failed",
+        exitCode: Number.isInteger(error.code) ? error.code : null,
+        durationMs: Date.now() - started,
+        output: String((error.stdout || "") + "\n" + (error.stderr || "") + "\n" + (error.message || "")).slice(-12000)
+      });
+      break;
+    }
+  }
+  return { results, passed: results.length === selected.length && results.every(result => result.status === "passed"), finishedAt: new Date().toISOString() };
+}
+
+async function assertChangesMatchPatch(root, allowedFiles) {
+  const allowed = new Set(allowedFiles);
+  const status = await git(root, ["status", "--porcelain", "--untracked-files=all"]);
+  const entries = status.stdout.split(/\r?\n/).filter(Boolean);
+  const unexpected = entries.map(line => line.slice(3).replace(/^"|"$/g, "")).filter(file => !allowed.has(file));
+  if (unexpected.length) throw new Error("Workspace contains changes outside the selected patch: " + unexpected.join(", "));
+  if (!entries.length) throw new Error("There are no local changes to publish.");
+}
+
+async function commitAndPush(input) {
+  const branch = String(input.branch || "").trim();
+  if (!branch || branch.startsWith("-") || branch.includes("..") || /[\s~^:?*[\]\\]/.test(branch) || branch.includes("//")) throw new Error("Invalid target branch name.");
+  if (input.confirmation !== "PUSH TO " + branch) throw new Error("Confirmation text must exactly match: PUSH TO " + branch);
+  if (!input.testsPassed) throw new Error("Validation checks have not all passed. Fix failures before publishing.");
+  const files = input.changedFiles || [];
+  if (!files.length) throw new Error("No validated changes are available to commit.");
+  await assertChangesMatchPatch(input.workspacePath, files);
+  const head = (await git(input.workspacePath, ["rev-parse", "HEAD"])).stdout.trim();
+  if (head !== input.baseCommit) throw new Error("The local HEAD no longer matches the analyzed base commit.");
+
+  await git(input.workspacePath, ["fetch", "--no-tags", "--depth=1", "origin", branch], 120000);
+  const remoteHead = (await git(input.workspacePath, ["rev-parse", "FETCH_HEAD"])).stdout.trim();
+  if (remoteHead !== input.baseCommit) throw new Error("The remote branch changed since analysis. Re-scan the latest branch before publishing.");
+
+  await git(input.workspacePath, ["add", "--", ...files]);
+  await git(input.workspacePath, ["diff", "--cached", "--check"]);
+  const staged = (await git(input.workspacePath, ["diff", "--cached", "--name-only"])).stdout.split(/\r?\n/).filter(Boolean).sort();
+  const expected = files.slice().sort();
+  if (staged.length !== expected.length || staged.some((file, index) => file !== expected[index])) throw new Error("Staged files differ from the validated patch. Push cancelled.");
+
+  await git(input.workspacePath, ["-c", "user.name=Auto Developer", "-c", "user.email=auto-developer@localhost", "commit", "-m", "fix: apply validated Auto Developer corrections"]);
+  const commit = (await git(input.workspacePath, ["rev-parse", "HEAD"])).stdout.trim();
+  await git(input.workspacePath, ["push", "origin", "HEAD:refs/heads/" + branch], 180000);
+  return { status: "pushed", branch, commit, pushedAt: new Date().toISOString(), files: staged };
+}
+
+module.exports = { safeRepoPath, extractUnifiedPatch, resolveRepoPath, applyUnifiedPatches, detectValidationCommands, runValidationCommands, assertChangesMatchPatch, commitAndPush, assertClean };
