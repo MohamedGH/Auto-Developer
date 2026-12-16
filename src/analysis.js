@@ -267,6 +267,7 @@ async function prepareRepositoryAnalysis({ repoUrl, branch, categories, workspac
       resolvedBranch = result.stdout.trim() || "default";
     } catch { resolvedBranch = "default"; }
   }
+  const baseCommit = (await execFileAsync("git", ["-C", destination, "rev-parse", "HEAD"], { timeout: 10000, windowsHide: true })).stdout.trim();
 
   const walked = walkRepository(destination);
   if (!walked.files.length) {
@@ -288,7 +289,7 @@ async function prepareRepositoryAnalysis({ repoUrl, branch, categories, workspac
 
   return {
     id, repository: repository.fullName, repoUrl: "https://github.com/" + repository.fullName,
-    branch: resolvedBranch, workspacePath: destination, categories: selectedCategories,
+    branch: resolvedBranch, baseCommit, workspacePath: destination, categories: selectedCategories,
     summary, indicators, prompt
   };
 }
@@ -399,7 +400,9 @@ function buildFixPrompt({ repository, branch, finding, excerpt }) {
     "3. Add or update a focused regression test. Do not weaken or delete existing tests.",
     "4. Run relevant tests and available lint/build checks. Report exact commands and results.",
     "5. Summarize changed files, behavior, test results, and remaining risks.",
-    "6. Do not claim files changed, tests passed, or GitHub was updated unless confirmed. Do not commit or push unless explicitly requested."
+    "6. Do not claim files changed, tests passed, or GitHub was updated unless confirmed. Do not commit or push unless explicitly requested.",
+    "7. When implementing this finding, return a complete standard unified Git diff (git diff format, including diff --git, ---/+++, and @@ hunk headers) inside exactly one <AUTO_DEVELOPER_PATCH> block.",
+    "8. Put the patch in a diff code fence inside that marker. If the finding is false positive or no safe correction is possible, return an empty marker and explain why. Do not put explanatory prose inside the diff fence."
   ].join("\n");
 }
 
