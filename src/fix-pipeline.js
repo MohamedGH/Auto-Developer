@@ -14,7 +14,7 @@ function safeRepoPath(value) {
   if (parts.some(part => !part || part === "." || part === "..")) throw new Error("Patch path traversal is forbidden.");
   const lower = normalized.toLowerCase();
   if (parts.some(part => PROTECTED.has(part.toLowerCase())) ||
-      parts.some(part => part === ".env" || part.startsWith(".env.") || part === ".npmrc" || part === "credentials.json" || part === "id_rsa" || part === "id_ed25519") ||
+      parts.some(part => part.toLowerCase() === ".env" || part.toLowerCase().startsWith(".env.") || part.toLowerCase() === ".npmrc" || part.toLowerCase().startsWith("credentials") || part.toLowerCase() === "id_rsa" || part.toLowerCase() === "id_ed25519") ||
       /\.(pem|key|p12|pfx|keystore)$/i.test(lower)) {
     throw new Error("Patch attempts to modify a protected or sensitive path: " + normalized);
   }
@@ -25,14 +25,18 @@ function extractUnifiedPatch(response) {
   const source = String(response || "");
   const marker = source.match(/<AUTO_DEVELOPER_PATCH>\s*([\s\S]*?)\s*<\/AUTO_DEVELOPER_PATCH>/i);
   let body = marker ? marker[1].trim() : "";
-  const fence = String.fromCharCode(96).repeat(3);
+  const fences = [String.fromCharCode(96).repeat(3), "~~~"];
   if (!body) {
-    const fenceRegex = new RegExp(fence + "(?:diff|patch)\\s*([\\s\\S]*?)" + fence, "i");
-    const fenced = source.match(fenceRegex);
-    if (fenced) body = fenced[1].trim();
+    for (const fence of fences) {
+      const fenceRegex = new RegExp(fence + "(?:diff|patch)?\\s*([\\s\\S]*?)" + fence, "i");
+      const fenced = source.match(fenceRegex);
+      if (fenced) { body = fenced[1].trim(); break; }
+    }
   }
   if (!body) throw new Error("ChatGPT did not return an AUTO_DEVELOPER_PATCH block or diff fence.");
-  body = body.replace(new RegExp("^" + fence + "(?:diff|patch)?\\s*", "i"), "").replace(new RegExp("\\s*" + fence + "$"), "").trim();
+  for (const fence of fences) {
+    body = body.replace(new RegExp("^" + fence + "(?:diff|patch)?\\s*", "i"), "").replace(new RegExp("\\s*" + fence + "$"), "").trim();
+  }
   if (!body.startsWith("diff --git ") && !/^--- a\/.+\r?\n\+\+\+ b\//.test(body)) throw new Error("The generated patch is not a standard unified Git diff.");
   if (/^GIT binary patch$/m.test(body) || /^Subproject commit /m.test(body)) throw new Error("Binary patches and submodule changes are not supported.");
   if (/^(?:new|old) file mode 120000$/m.test(body)) throw new Error("Symbolic-link changes are not allowed.");
@@ -56,9 +60,20 @@ function extractUnifiedPatch(response) {
 
 function resolveRepoPath(root, relative) {
   const safe = safeRepoPath(relative);
-  const target = path.resolve(root, safe);
-  const relation = path.relative(path.resolve(root), target);
+  const rootPath = path.resolve(root);
+  const target = path.resolve(rootPath, safe);
+  const relation = path.relative(rootPath, target);
   if (!relation || relation === ".." || relation.startsWith(".." + path.sep) || path.isAbsolute(relation)) throw new Error("Patch path resolves outside the repository.");
+  let cursor = rootPath;
+  for (const part of safe.split("/")) {
+    cursor = path.join(cursor, part);
+    try {
+      if (fs.lstatSync(cursor).isSymbolicLink()) throw new Error("Patch path traverses a symbolic link.");
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      break;
+    }
+  }
   return { safe, target };
 }
 
@@ -191,8 +206,9 @@ async function assertChangesMatchPatch(root, allowedFiles) {
 async function commitAndPush(input) {
   const branch = String(input.branch || "").trim();
   if (!branch || branch.startsWith("-") || branch.includes("..") || /[\s~^:?*[\]\\]/.test(branch) || branch.includes("//")) throw new Error("Invalid target branch name.");
-  if (input.confirmation !== "PUSH TO " + branch) throw new Error("Confirmation text must exactly match: PUSH TO " + branch);
-  if (!input.testsPassed) throw new Error("Validation checks have not all passed. Fix failures before publishing.");
+  const expectedConfirmation = input.skipChecks === true ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
+  if (input.confirmation !== expectedConfirmation) throw new Error("Confirmation text must exactly match: " + expectedConfirmation);
+  if (!input.testsPassed && input.skipChecks !== true) throw new Error("Validation checks have not all passed. Fix failures before publishing.");
   const files = input.changedFiles || [];
   if (!files.length) throw new Error("No validated changes are available to commit.");
   await assertChangesMatchPatch(input.workspacePath, files);
