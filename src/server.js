@@ -4,7 +4,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const { AutomationRunner } = require("./automation");
 const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt } = require("./analysis");
-const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, commitAndPush } = require("./fix-pipeline");
+const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -48,6 +48,16 @@ function loadState() {
     };
 
     loaded.browserStatus = "closed";
+    const repairLoop = loaded.analysis && loaded.analysis.patchPipeline && loaded.analysis.patchPipeline.repairLoop;
+    if (repairLoop && repairLoop.status === "running") {
+      repairLoop.status = "interrupted";
+      repairLoop.error = "Auto Developer restarted during automatic repair. Inspect the workspace and ChatGPT conversation before continuing.";
+      repairLoop.finishedAt = new Date().toISOString();
+      if (loaded.analysis.patchPipeline) {
+        loaded.analysis.patchPipeline.status = "checks_failed";
+        loaded.analysis.patchPipeline.testsPassed = false;
+      }
+    }
     loaded.completed = loaded.queue.filter(item => item.status === "completed").length;
     loaded.currentIndex = Math.max(0, Math.min(Number(loaded.currentIndex) || 0, loaded.queue.length));
 
@@ -390,6 +400,7 @@ app.post("/api/fixes/checks", async (req, res) => {
       commands,
       approvedIds
     });
+    pipeline.approvedCheckIds = approvedIds;
     pipeline.availableChecks = commands;
     pipeline.checkResults = result.results;
     pipeline.testsPassed = result.passed;
@@ -412,6 +423,166 @@ app.post("/api/fixes/checks", async (req, res) => {
     log({ type: "fix_validation_error", message: error.message });
     res.status(400).json({ error: error.message });
   }
+});
+
+
+
+async function executeAutomaticRepairLoop(maxIterations) {
+  const pipeline = state.analysis.patchPipeline;
+  const repairLoop = pipeline.repairLoop;
+  const commands = pipeline.availableChecks || [];
+  const approvedIds = pipeline.approvedCheckIds || [];
+  const startedAt = Date.now();
+
+  try {
+    if (!approvedIds.length || !commands.some(command => approvedIds.includes(command.id))) {
+      throw new Error("No previously authorized validation commands are available for automatic repair.");
+    }
+
+    for (let iteration = 1; iteration <= maxIterations; iteration++) {
+      await runner.checkpoint();
+      repairLoop.currentIteration = iteration;
+      state.currentPrompt = "Automatic repair " + iteration + "/" + maxIterations;
+      persist();
+
+      const prompt = buildRepairPrompt({
+        repository: state.analysis.repository,
+        branch: state.analysis.branch,
+        iteration,
+        maxIterations,
+        changedFiles: pipeline.changedFiles,
+        failedChecks: pipeline.checkResults
+      });
+      log({ type: "automatic_repair_requested", iteration, maxIterations, failedChecks: (pipeline.checkResults || []).filter(check => check.status !== "passed").map(check => check.id) });
+
+      const response = await runner.generateRepairResponse(prompt);
+      const record = {
+        iteration,
+        status: "response_received",
+        response: String(response || "").slice(0, 40000),
+        requestedAt: new Date().toISOString()
+      };
+      repairLoop.iterations.push(record);
+      persist();
+      await runner.checkpoint();
+
+      const applied = await applyRepairPatch({
+        workspacePath: state.analysis.workspacePath,
+        dataDir: DATA_DIR,
+        baseCommit: pipeline.baseCommit,
+        changedFiles: pipeline.changedFiles,
+        fileHashes: pipeline.fileHashes,
+        response
+      });
+      pipeline.changedFiles = applied.changedFiles;
+      pipeline.fileHashes = applied.fileHashes;
+      record.status = "patch_applied";
+      record.patchFiles = applied.patchFiles;
+      record.changedFiles = applied.changedFiles;
+      record.appliedAt = new Date().toISOString();
+      persist();
+      log({ type: "automatic_repair_patch_applied", iteration, files: applied.patchFiles });
+      await runner.checkpoint();
+
+      // Reuse only the commands explicitly approved before the loop. A patch cannot add a new script
+      // and cause Auto Developer to execute it automatically.
+      const result = await runValidationCommands({
+        workspacePath: state.analysis.workspacePath,
+        commands,
+        approvedIds
+      });
+      pipeline.checkResults = result.results;
+      pipeline.testsPassed = result.passed;
+      pipeline.testsFinishedAt = result.finishedAt;
+      pipeline.status = result.passed ? "checks_passed" : "checks_failed";
+      state.analysis.status = pipeline.status;
+      record.validation = result.results;
+      record.testsPassed = result.passed;
+      record.validatedAt = result.finishedAt;
+      record.status = result.passed ? "tests_passed" : "tests_failed";
+      persist();
+      log({
+        type: "automatic_repair_validation",
+        iteration,
+        passed: result.passed,
+        checks: result.results.map(check => ({ id: check.id, status: check.status }))
+      });
+      await runner.checkpoint();
+
+      if (result.passed) break;
+    }
+
+    repairLoop.status = pipeline.testsPassed === true ? "completed" : "exhausted";
+    repairLoop.summary = pipeline.testsPassed === true
+      ? "All previously authorized checks passed after automatic repair."
+      : "The configured repair attempts were used. Review the latest test output and patch history.";
+    repairLoop.finishedAt = new Date().toISOString();
+    state.analysis.status = pipeline.status;
+    state.status = pipeline.testsPassed === true ? "completed" : "error";
+    state.lastError = pipeline.testsPassed === true ? null : repairLoop.summary;
+    state.currentPrompt = null;
+    state.finishedAt = new Date().toISOString();
+    persist();
+    log({
+      type: "automatic_repair_finished",
+      status: repairLoop.status,
+      iterations: repairLoop.iterations.length,
+      durationMs: Date.now() - startedAt
+    });
+  } catch (error) {
+    repairLoop.status = runner && runner.stopRequested ? "stopped" : "error";
+    repairLoop.error = error.message;
+    repairLoop.finishedAt = new Date().toISOString();
+    state.status = runner && runner.stopRequested ? "stopped" : "error";
+    state.lastError = error.message;
+    state.currentPrompt = null;
+    state.finishedAt = new Date().toISOString();
+    if (pipeline.status !== "checks_passed") {
+      pipeline.status = "checks_failed";
+      pipeline.testsPassed = false;
+      state.analysis.status = "checks_failed";
+    }
+    persist();
+    log({ type: "automatic_repair_error", message: error.message, status: repairLoop.status });
+  }
+}
+
+app.post("/api/fixes/repair-loop", (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the current automation before starting automatic repair." });
+  }
+  const pipeline = state.analysis && state.analysis.patchPipeline;
+  if (!pipeline || pipeline.status !== "checks_failed" || pipeline.testsPassed !== false) {
+    return res.status(409).json({ error: "Automatic repair is available only after an authorized validation run has failed." });
+  }
+  if (!req.body || req.body.confirm !== true) {
+    return res.status(400).json({ error: "Explicit confirmation is required before sending test output to ChatGPT and applying repair patches." });
+  }
+  if (!runner || state.browserStatus !== "ready") {
+    return res.status(409).json({ error: "Open ChatGPT, sign in, and select the conversation before starting automatic repair." });
+  }
+  const maxIterations = Number(req.body.maxIterations);
+  if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 3) {
+    return res.status(400).json({ error: "Choose between 1 and 3 automatic repair attempts." });
+  }
+
+  pipeline.repairLoop = {
+    status: "running",
+    maxIterations,
+    currentIteration: 0,
+    iterations: [],
+    startedAt: new Date().toISOString()
+  };
+  state.status = "running";
+  state.startedAt = new Date().toISOString();
+  state.finishedAt = null;
+  state.lastError = null;
+  persist();
+  log({ type: "automatic_repair_started", maxIterations, repository: state.analysis.repository });
+
+  runnerPromise = executeAutomaticRepairLoop(maxIterations);
+  runnerPromise.finally(() => { runnerPromise = null; });
+  res.json(publicState());
 });
 
 app.post("/api/fixes/push", async (req, res) => {

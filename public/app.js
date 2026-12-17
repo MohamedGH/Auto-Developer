@@ -141,7 +141,12 @@ function renderFixPipeline(pipeline, queue) {
   }
 
   $("fixPipelineBadge").textContent = String(pipeline.status || "pending").replace(/_/g, " ");
-  $("fixPipelineStatus").textContent = statusLabels[pipeline.status] || pipeline.checkError || pipeline.pushError || "Patch workflow status: " + pipeline.status;
+  const repairLoop = pipeline.repairLoop || null;
+  $("fixPipelineStatus").textContent = repairLoop && repairLoop.status === "running"
+    ? "Automatic repair in progress · attempt " + (repairLoop.currentIteration || 1) + "/" + repairLoop.maxIterations + "."
+    : repairLoop && repairLoop.status === "completed"
+      ? "Automatic repair completed. All authorized checks passed."
+      : statusLabels[pipeline.status] || pipeline.checkError || pipeline.pushError || "Patch workflow status: " + pipeline.status;
   $("pipelineFiles").innerHTML = (pipeline.changedFiles || []).map(file =>
     '<div class="pipeline-file"><span class="task-status completed">changed</span><code>' + escapeHtml(file) + '</code></div>'
   ).join("");
@@ -152,9 +157,34 @@ function renderFixPipeline(pipeline, queue) {
   $("validationChecks").innerHTML = checks.length
     ? checks.map(command => '<div class="validation-command"><icon name="terminal" size="xs"></icon><code>' + escapeHtml(command.label) + '</code></div>').join("")
     : '<div class="empty-state">No recognized test, lint, type-check or build command was found.</div>';
+  const repairRunning = Boolean(repairLoop && repairLoop.status === "running");
   $("runChecksBtn").hidden = checks.length === 0;
-  $("runChecksBtn").disabled = !["applied","checks_failed"].includes(pipeline.status);
+  $("runChecksBtn").disabled = repairRunning || !["applied","checks_failed"].includes(pipeline.status);
   $("skipChecksArea").hidden = checks.length > 0 || !["applied","checks_failed"].includes(pipeline.status);
+
+  const showRepairLoop = pipeline.status === "checks_failed" || Boolean(repairLoop);
+  $("repairLoopSection").hidden = !showRepairLoop;
+  $("repairLoopConsent").disabled = repairRunning || pipeline.testsPassed === true;
+  $("repairLoopMax").disabled = repairRunning || pipeline.testsPassed === true;
+  $("repairLoopBtn").hidden = !showRepairLoop || repairRunning || pipeline.testsPassed === true;
+  $("repairLoopBtn").disabled = !showRepairLoop || repairRunning || pipeline.testsPassed === true ||
+    !$("repairLoopConsent").checked || !(lastState && lastState.browserStatus === "ready") ||
+    Boolean(lastState && ["running","paused","stopping"].includes(lastState.status));
+  $("repairLoopStatus").textContent = repairLoop
+    ? (repairLoop.status === "running"
+      ? "ChatGPT is diagnosing the latest failures. Each accepted patch is applied locally and the approved checks are rerun."
+      : repairLoop.summary || repairLoop.error || ("Last automatic repair status: " + repairLoop.status))
+    : "The last validation failed. Choose an attempt limit and explicitly authorize sending its output to ChatGPT.";
+  $("repairLoopHistory").innerHTML = repairLoop && Array.isArray(repairLoop.iterations)
+    ? repairLoop.iterations.map(record =>
+      '<details class="repair-attempt"><summary>Attempt ' + escapeHtml(record.iteration) + ' · ' + escapeHtml(record.status) + '</summary>' +
+      (record.patchFiles ? '<p>Patch files: ' + escapeHtml(record.patchFiles.join(", ")) + '</p>' : '') +
+      (record.response ? '<details><summary>ChatGPT response and proposed patch</summary><pre>' + escapeHtml(record.response) + '</pre></details>' : '') +
+      (record.validation ? '<details><summary>Validation result</summary><pre>' + escapeHtml(JSON.stringify(record.validation, null, 2)) + '</pre></details>' : '') +
+      (record.error ? '<p class="task-error">' + escapeHtml(record.error) + '</p>' : '') +
+      '</details>'
+    ).join("")
+    : "";
 
   const results = pipeline.checkResults || [];
   $("validationResults").innerHTML = results.map(result =>
@@ -546,6 +576,35 @@ $("runChecksBtn").addEventListener("click", async () => {
     const result = await api("/api/fixes/checks", { confirm: true, commandIds: commands.filter(command => !command.unavailable).map(command => command.id) });
     render(result);
     setNotice(result.analysis.patchPipeline.testsPassed ? "All selected checks passed." : "Validation failed. Review each command's output before proceeding.", result.analysis.patchPipeline.testsPassed ? "success" : "error");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  }
+});
+
+$("repairLoopConsent").addEventListener("change", () => {
+  if (lastState && lastState.analysis) renderFixPipeline(lastState.analysis.patchPipeline, lastState.queue);
+});
+
+$("repairLoopMax").addEventListener("change", () => {
+  if (lastState && lastState.analysis) renderFixPipeline(lastState.analysis.patchPipeline, lastState.queue);
+});
+
+$("repairLoopBtn").addEventListener("click", async () => {
+  if (!$("repairLoopConsent").checked) return;
+  const maxIterations = Number($("repairLoopMax").value);
+  const accepted = confirm(
+    "Start up to " + maxIterations + " automatic repair attempt(s)?\n\n" +
+    "The failed test output will be sent to the active ChatGPT conversation. Each returned diff will be checked against protected paths and the current workspace, applied to this local clone, then the previously authorized test commands will run again.\n\n" +
+    "No commit or GitHub push will happen automatically."
+  );
+  if (!accepted) return;
+  $("repairLoopBtn").disabled = true;
+  try {
+    const result = await api("/api/fixes/repair-loop", { confirm: true, maxIterations });
+    $("repairLoopConsent").checked = false;
+    render(result);
+    setNotice("Automatic repair started. The dashboard will update after each patch and test run.", "info");
   } catch (error) {
     setNotice(error.message, "error");
     refreshState();

@@ -131,3 +131,24 @@ A completed correction prompt asks ChatGPT to return a standard unified Git diff
 - The remote branch must still point to the exact commit used for analysis. If it moved, the push is refused and a fresh scan is required.
 - The app does not force-push, does not overwrite remote commits, and does not automatically retry uncertain pushes.
 - The patch parser rejects protected/sensitive paths, binary content, symlink changes and GitHub workflow changes. Review every diff, especially changes to manifests and build scripts.
+
+
+## Automatic test-failure repair loop (v1.4)
+
+After a correction patch has been applied and the user-authorized checks fail, Auto Developer can ask ChatGPT to diagnose the captured failures and return a follow-up unified diff.
+
+1. Open ChatGPT in Auto Developer and select the conversation containing the repository work.
+2. Apply the first reviewed correction patch and authorize the validation commands as usual.
+3. When checks fail, enable **Automatic repair loop**, select a maximum of 1–3 attempts, and explicitly authorize sending the test output to the active ChatGPT conversation.
+4. For each attempt, Auto Developer sends the failing command output and the changed-file list to ChatGPT, extracts its unified diff, validates the paths and worktree state, applies the patch locally, and reruns the same previously authorized validation commands.
+5. The loop stops when all checks pass, the attempt limit is reached, the AI response does not contain a valid safe patch, or an integrity check fails.
+
+Safety boundaries:
+
+- Each loop requires a separate explicit user action. The default limit is two attempts; the maximum is three.
+- Test output is bounded and common private-key, API-key, password, and token formats are redacted before it is sent to ChatGPT. Redaction is best-effort; do not use this feature with logs you are not authorized to share.
+- Repair patches are revalidated against protected paths, the analyzed base commit, the exact approved worktree file set, current file hashes, Git's apply check, and whitespace checks. Automatic repair cannot modify tests, dependency manifests, lockfiles, or validation configuration.
+- The loop reuses only the validation commands already approved by the user. It cannot introduce and execute a new project script during repair.
+- If a test or another process modifies files outside the approved patch, or changes a patched file unexpectedly, the loop stops instead of overwriting those changes.
+- The loop never commits or pushes. After successful checks, publication still requires the separate typed branch confirmation and remote-head verification.
+- If Auto Developer restarts during a loop, the loop is marked interrupted. It is not resumed automatically because ChatGPT may already have received the request or a patch may already have been applied.

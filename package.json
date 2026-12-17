@@ -1,8 +1,8 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
-  "description": "Guided repository analysis, ChatGPT patch generation and guarded local validation",
+  "description": "Guided repository analysis, guarded patches, automatic test-failure repair and validation",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"

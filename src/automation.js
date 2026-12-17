@@ -266,6 +266,16 @@ class AutomationRunner {
     throw new Error("Timed out waiting for ChatGPT to finish. Inspect the browser before retrying; the prompt may already have been submitted.");
   }
 
+  async generateRepairResponse(prompt) {
+    await this.checkpoint();
+    if (!this.browserReady || !this.context || !this.page || this.page.isClosed()) {
+      throw new Error("Open ChatGPT, sign in, and select the target conversation before starting automatic repair.");
+    }
+    const baseline = await this.assistantSnapshot();
+    await this.sendPrompt(prompt);
+    return this.waitForCompletion(baseline);
+  }
+
   async run() {
     this.stopRequested = false;
     this.pauseRequested = false;

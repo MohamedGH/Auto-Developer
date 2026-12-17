@@ -182,6 +182,24 @@
         <div id="validationChecks" class="validation-checks"></div>
         <button class="secondary" id="runChecksBtn">I authorize these checks — run all</button>
         <div id="validationResults" class="validation-results"></div>
+        <div id="repairLoopSection" class="repair-loop-section" hidden>
+          <div class="repair-loop-heading">
+            <div><strong>Automatic repair loop</strong><p>Send failed test output to ChatGPT, validate its patch, then run the same approved checks again.</p></div>
+          </div>
+          <label class="repair-consent"><input id="repairLoopConsent" type="checkbox"> I authorize ChatGPT to receive the test output and Auto Developer to apply validated repair patches in this local clone.</label>
+          <div class="repair-loop-controls">
+            <label>Maximum repair attempts
+              <select id="repairLoopMax">
+                <option value="1">1 attempt</option>
+                <option value="2" selected>2 attempts</option>
+                <option value="3">3 attempts</option>
+              </select>
+            </label>
+            <button class="primary" id="repairLoopBtn" disabled>Start automatic repair</button>
+          </div>
+          <div id="repairLoopStatus" class="pipeline-status"></div>
+          <div id="repairLoopHistory" class="repair-loop-history"></div>
+        </div>
         <div id="skipChecksArea" class="skip-checks-area" hidden>
           <p>No supported automated checks were detected. Publishing without tests carries extra risk.</p>
           <button class="danger" id="skipChecksBtn">Acknowledge and continue without automated checks</button>
