@@ -365,6 +365,14 @@ function populateChatGptTabs(tabs, options = {}) {
 
 function render(state) {
   lastState = state;
+  if (state.lastBrowserTab) {
+    if (state.lastBrowserTab.mode === "extension" && state.lastBrowserTab.channel) {
+      $("browserExtensionChannel").value = state.lastBrowserTab.channel;
+    }
+    if (state.lastBrowserTab.mode === "cdp" && state.lastBrowserTab.endpoint) {
+      $("cdpEndpoint").value = state.lastBrowserTab.endpoint;
+    }
+  }
   const queue = state.queue || [];
   const completed = queue.filter(item => item.status === "completed").length;
   const pending = queue.filter(item => item.status === "pending").length;
