@@ -197,3 +197,7 @@ The repository scan now combines line-level indicators with bounded multi-line p
 - The rules are intentionally conservative. Dynamic language behavior, framework conventions, taint propagation through helper functions, authorization policy, dependency CVEs, and runtime-only conditions cannot be conclusively established by these patterns.
 - Regular-expression backtracking signals are deliberately low-confidence until attacker-controlled input and input size are verified.
 - A clean scan does not prove that the repository is secure, bug-free, or performant. For deeper assurance, add framework-specific linters, SAST/taint tools, dependency auditing, and runtime profiling to the project’s approved validation commands.
+
+### ChatGPT tab discovery and remembered selection (v1.7)
+
+Auto Developer filters discovered tabs to `chatgpt.com` conversations, automatically selects the last conversation you used when it is present, and remembers the selected conversation across dashboard/server restarts in its local state file. If that exact tab is unavailable, it falls back to another currently available ChatGPT tab. The extension flow lists only tabs explicitly shared with the Playwright Extension; CDP discovery lists tabs exposed by the local debugging endpoint. No tab contents are read during discovery.

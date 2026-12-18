@@ -26,6 +26,7 @@ function defaultState() {
     status: "idle",
     browserStatus: "closed",
     browserMode: null,
+    lastBrowserTab: null,
     queue: [],
     currentIndex: 0,
     currentPrompt: null,
@@ -45,7 +46,10 @@ function loadState() {
       ...defaultState(),
       ...saved,
       settings: { ...DEFAULT_SETTINGS, ...(saved.settings || {}) },
-      queue: Array.isArray(saved.queue) ? saved.queue : []
+      queue: Array.isArray(saved.queue) ? saved.queue : [],
+      lastBrowserTab: saved.lastBrowserTab && typeof saved.lastBrowserTab === "object"
+        ? saved.lastBrowserTab
+        : null
     };
 
     loaded.browserStatus = "closed";
@@ -733,9 +737,17 @@ app.post("/api/browser/extension/select", async (req, res) => {
 
   runnerPromise = runner.selectConnectedBrowserTab(contextIndex, pageIndex);
   try {
-    await runnerPromise;
+    const selected = await runnerPromise;
     state.browserStatus = "ready";
     state.browserMode = "extension";
+    state.lastBrowserTab = {
+      mode: "extension",
+      channel: req.body && req.body.channel === "msedge" ? "msedge" : "chrome",
+      contextIndex,
+      pageIndex,
+      title: selected.title || "",
+      url: selected.url || ""
+    };
     persist();
     res.json(publicState());
   } catch (error) {
@@ -788,9 +800,17 @@ app.post("/api/browser/attach", async (req, res) => {
 
   runnerPromise = runner.attachBrowser(body.endpoint, contextIndex, pageIndex);
   try {
-    await runnerPromise;
+    const selected = await runnerPromise;
     state.browserStatus = "ready";
     state.browserMode = "attached";
+    state.lastBrowserTab = {
+      mode: "cdp",
+      endpoint: body.endpoint,
+      contextIndex,
+      pageIndex,
+      title: selected.title || "",
+      url: selected.url || ""
+    };
     persist();
     log({ type: "browser_connected", mode: "attached" });
     res.json(publicState());

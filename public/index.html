@@ -45,7 +45,7 @@
         <div>
           <div class="eyebrow">ALREADY OPEN BROWSER</div>
           <h2>Connect to your existing browser and choose a tab</h2>
-          <p>Find the open tabs exposed by the browser's local debugging endpoint, then choose the ChatGPT conversation.</p>
+          <p>Auto-detect open ChatGPT conversations, restore your last selection and connect without searching through unrelated tabs.</p>
         </div>
       </div>
       <div class="browser-extension-row">
@@ -64,9 +64,9 @@
           <input id="cdpEndpoint" type="url" value="http://127.0.0.1:9222" placeholder="http://127.0.0.1:9222">
         </label>
         <button class="secondary" id="findBrowserTabsBtn">Find open tabs</button>
-        <label>Browser tab
+        <label>Detected ChatGPT conversations
           <select id="browserTabSelect" disabled>
-            <option value="">Find tabs first</option>
+            <option value="">Connect a browser or detect tabs first</option>
           </select>
         </label>
         <button class="primary" id="connectBrowserTabBtn" disabled>Connect selected tab</button>

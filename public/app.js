@@ -305,6 +305,64 @@ function updateSelectedFindingCount() {
   $("buildFixQueueBtn").textContent = count ? "Build correction queue (" + count + ")" : "Build correction queue";
 }
 
+function isChatGptTab(tab) {
+  try {
+    const url = new URL(tab.url || "");
+    return url.hostname === "chatgpt.com" || url.hostname.endsWith(".chatgpt.com");
+  } catch {
+    return false;
+  }
+}
+
+function rememberedTabIndex(tabs) {
+  const remembered = lastState && lastState.lastBrowserTab;
+  if (!remembered || !remembered.url) return -1;
+  const exact = tabs.findIndex(tab => tab.url === remembered.url);
+  if (exact >= 0) return exact;
+  try {
+    const oldUrl = new URL(remembered.url);
+    const oldPath = oldUrl.pathname.replace(/\/$/, "");
+    return tabs.findIndex(tab => {
+      try {
+        const url = new URL(tab.url || "");
+        return url.hostname === oldUrl.hostname && url.pathname.replace(/\/$/, "") === oldPath;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return -1;
+  }
+}
+
+function populateChatGptTabs(tabs, options = {}) {
+  const select = $("browserTabSelect");
+  const chatTabs = tabs.filter(isChatGptTab);
+  select.innerHTML = "";
+  if (!chatTabs.length) {
+    select.add(new Option("No ChatGPT tabs found", ""));
+    select.disabled = true;
+    $("connectBrowserTabBtn").disabled = true;
+    setNotice("No ChatGPT tab was detected. Open a conversation on chatgpt.com and run detection again.", "warning");
+    return 0;
+  }
+  chatTabs.forEach(tab => {
+    const label = (tab.title || "ChatGPT") + " — " + (tab.url || "");
+    select.add(new Option(label, tab.contextIndex + ":" + tab.pageIndex));
+  });
+  const rememberedIndex = rememberedTabIndex(chatTabs);
+  if (rememberedIndex >= 0) {
+    select.selectedIndex = rememberedIndex;
+    setNotice("Last selected ChatGPT tab restored automatically.", "success");
+  } else {
+    select.selectedIndex = 0;
+    setNotice(chatTabs.length + " ChatGPT tab(s) detected. The first available tab is selected.", "success");
+  }
+  select.disabled = false;
+  $("connectBrowserTabBtn").disabled = false;
+  return chatTabs.length;
+}
+
 function render(state) {
   lastState = state;
   const queue = state.queue || [];
@@ -425,17 +483,10 @@ $("connectExtensionBtn").addEventListener("click", async () => {
   try {
     const result = await api("/api/browser/extension/connect", { channel: $("browserExtensionChannel").value });
     render(result.state);
-    const select = $("browserTabSelect");
-    select.innerHTML = "";
-    result.tabs.forEach(tab => {
-      const label = (tab.title || "Untitled tab") + " — " + (tab.url || "about:blank");
-      select.add(new Option(label, tab.contextIndex + ":" + tab.pageIndex));
-    });
-    const chatgptIndex = result.tabs.findIndex(tab => /(^|\.)chatgpt\.com\//i.test(tab.url || ""));
-    if (chatgptIndex >= 0) select.selectedIndex = chatgptIndex;
-    select.disabled = result.tabs.length === 0;
-    $("connectBrowserTabBtn").disabled = result.tabs.length === 0;
-    setNotice("The extension shared " + result.tabs.length + " tab(s). Choose your ChatGPT tab below, then connect it.", "success");
+    const chatCount = populateChatGptTabs(result.tabs);
+    if (chatCount) {
+      setNotice("The extension shared " + chatCount + " ChatGPT tab(s). The last selected conversation is restored when available.", "success");
+    }
   } catch (error) {
     setNotice(error.message, "error");
     refreshState();
@@ -452,22 +503,8 @@ $("findBrowserTabsBtn").addEventListener("click", async () => {
   $("browserTabSelect").innerHTML = '<option value="">Searching for browser tabs…</option>';
   try {
     const result = await api("/api/browser/tabs", { endpoint });
-    const select = $("browserTabSelect");
-    select.innerHTML = "";
-    if (!result.tabs.length) {
-      select.add(new Option("No open tabs found", ""));
-      setNotice("The browser responded, but no open tabs were found. Open ChatGPT in that browser and search again.", "warning");
-      return;
-    }
-    result.tabs.forEach(tab => {
-      const label = (tab.title || "Untitled tab") + " — " + (tab.url || "about:blank");
-      select.add(new Option(label, tab.contextIndex + ":" + tab.pageIndex));
-    });
-    const chatgptIndex = result.tabs.findIndex(tab => /(^|\.)chatgpt\.com\//i.test(tab.url || ""));
-    if (chatgptIndex >= 0) select.selectedIndex = chatgptIndex;
-    select.disabled = false;
-    $("connectBrowserTabBtn").disabled = false;
-    setNotice(result.tabs.length + " tab(s) found. Select the ChatGPT conversation to connect.", "success");
+    const chatCount = populateChatGptTabs(result.tabs);
+    if (chatCount) setNotice(chatCount + " ChatGPT tab(s) detected. The last selected conversation is restored when available.", "success");
   } catch (error) {
     $("browserTabSelect").innerHTML = '<option value="">Could not find tabs</option>';
     setNotice(error.message, "error");
@@ -484,7 +521,9 @@ $("connectBrowserTabBtn").addEventListener("click", async () => {
   try {
     const useExtension = lastState && lastState.browserMode === "extension" && lastState.browserStatus === "selecting";
     const result = await api(useExtension ? "/api/browser/extension/select" : "/api/browser/attach", {
-      ...(useExtension ? {} : { endpoint: $("cdpEndpoint").value.trim() }),
+      ...(useExtension
+        ? { channel: $("browserExtensionChannel").value }
+        : { endpoint: $("cdpEndpoint").value.trim() }),
       contextIndex,
       pageIndex
     });
