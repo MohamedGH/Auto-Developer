@@ -326,11 +326,12 @@ function render(state) {
   $("started").textContent = state.startedAt ? new Date(state.startedAt).toLocaleString() : "—";
 
   const browserStatus = state.browserStatus || "closed";
-  $("browserStatus").textContent = browserStatus === "ready" ? (state.browserMode === "attached" ? "Existing browser connected" : "ChatGPT ready") :
+  $("browserStatus").textContent = browserStatus === "ready" ? (["attached","extension"].includes(state.browserMode) ? "Existing browser connected" : "ChatGPT ready") :
+    browserStatus === "selecting" ? "Choose a shared tab…" :
     browserStatus === "opening" ? "Opening browser…" :
     browserStatus === "error" ? "Browser error" : "Browser closed";
-  $("openBrowserBtn").disabled = active || browserStatus === "opening" || browserStatus === "ready";
-  $("closeBrowserBtn").disabled = active || browserStatus !== "ready";
+  $("openBrowserBtn").disabled = active || ["opening","selecting","ready"].includes(browserStatus);
+  $("closeBrowserBtn").disabled = active || !["ready","selecting"].includes(browserStatus);
   $("startBtn").disabled = active || !queue.length || browserStatus !== "ready" || failed > 0;
   $("pauseBtn").disabled = state.status !== "running";
   $("resumeBtn").disabled = state.status !== "paused";
@@ -418,6 +419,31 @@ $("openBrowserBtn").addEventListener("click", async () => {
   }
 });
 
+$("connectExtensionBtn").addEventListener("click", async () => {
+  $("connectExtensionBtn").disabled = true;
+  setNotice("Opening the Playwright Extension connection. In the browser prompt, approve Auto Developer and share the ChatGPT tab.", "info");
+  try {
+    const result = await api("/api/browser/extension/connect", { channel: $("browserExtensionChannel").value });
+    render(result.state);
+    const select = $("browserTabSelect");
+    select.innerHTML = "";
+    result.tabs.forEach(tab => {
+      const label = (tab.title || "Untitled tab") + " — " + (tab.url || "about:blank");
+      select.add(new Option(label, tab.contextIndex + ":" + tab.pageIndex));
+    });
+    const chatgptIndex = result.tabs.findIndex(tab => /(^|\.)chatgpt\.com\//i.test(tab.url || ""));
+    if (chatgptIndex >= 0) select.selectedIndex = chatgptIndex;
+    select.disabled = result.tabs.length === 0;
+    $("connectBrowserTabBtn").disabled = result.tabs.length === 0;
+    setNotice("The extension shared " + result.tabs.length + " tab(s). Choose your ChatGPT tab below, then connect it.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  } finally {
+    $("connectExtensionBtn").disabled = false;
+  }
+});
+
 $("findBrowserTabsBtn").addEventListener("click", async () => {
   const endpoint = $("cdpEndpoint").value.trim();
   $("findBrowserTabsBtn").disabled = true;
@@ -456,8 +482,9 @@ $("connectBrowserTabBtn").addEventListener("click", async () => {
   const [contextIndex, pageIndex] = selection.split(":").map(Number);
   $("connectBrowserTabBtn").disabled = true;
   try {
-    const result = await api("/api/browser/attach", {
-      endpoint: $("cdpEndpoint").value.trim(),
+    const useExtension = lastState && lastState.browserMode === "extension" && lastState.browserStatus === "selecting";
+    const result = await api(useExtension ? "/api/browser/extension/select" : "/api/browser/attach", {
+      ...(useExtension ? {} : { endpoint: $("cdpEndpoint").value.trim() }),
       contextIndex,
       pageIndex
     });
@@ -474,7 +501,7 @@ $("connectBrowserTabBtn").addEventListener("click", async () => {
 $("closeBrowserBtn").addEventListener("click", async () => {
   try {
     render(await api("/api/browser/close", {}));
-    setNotice(lastState && lastState.browserMode === "attached"
+    setNotice(lastState && ["attached","extension"].includes(lastState.browserMode)
       ? "Disconnected from Chrome/Edge. The external browser and its tabs remain open."
       : "ChatGPT browser closed.", "success");
   } catch (error) {

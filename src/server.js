@@ -693,6 +693,60 @@ app.post("/api/settings", (req, res) => {
   res.json(publicState());
 });
 
+app.post("/api/browser/extension/connect", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) return res.status(409).json({ error: "Stop the active queue before changing browser connections." });
+  if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
+  if (runner && (runner.context || runner.browser)) return res.status(409).json({ error: "Disconnect the current browser session before connecting another profile." });
+
+  if (!runner) runner = new AutomationRunner({ state, persist, log });
+  state.browserStatus = "opening";
+  state.browserMode = null;
+  state.lastError = null;
+  persist();
+  runnerPromise = runner.openBrowserExtension(req.body && req.body.channel);
+  try {
+    const tabs = await runnerPromise;
+    state.browserStatus = "selecting";
+    state.browserMode = "extension";
+    persist();
+    res.json({ state: publicState(), tabs });
+  } catch (error) {
+    await runner.closeBrowser().catch(() => {});
+    state.browserStatus = "error";
+    state.browserMode = null;
+    state.lastError = error.message;
+    persist();
+    log({ type: "browser_extension_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  } finally { runnerPromise = null; }
+});
+
+app.post("/api/browser/extension/select", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) return res.status(409).json({ error: "Stop the active queue before changing browser connections." });
+  if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
+  if (!runner || state.browserMode !== "extension" || state.browserStatus !== "selecting") {
+    return res.status(409).json({ error: "Connect through the Playwright Extension and share tabs first." });
+  }
+  const contextIndex = Number(req.body && req.body.contextIndex);
+  const pageIndex = Number(req.body && req.body.pageIndex);
+  if (!Number.isInteger(contextIndex) || !Number.isInteger(pageIndex)) return res.status(400).json({ error: "Select one of the shared browser tabs." });
+
+  runnerPromise = runner.selectConnectedBrowserTab(contextIndex, pageIndex);
+  try {
+    await runnerPromise;
+    state.browserStatus = "ready";
+    state.browserMode = "extension";
+    persist();
+    res.json(publicState());
+  } catch (error) {
+    state.browserStatus = "selecting";
+    state.browserMode = "extension";
+    state.lastError = error.message;
+    persist();
+    res.status(400).json({ error: error.message });
+  } finally { runnerPromise = null; }
+});
+
 app.post("/api/browser/tabs", async (req, res) => {
   if (["running", "paused", "stopping"].includes(state.status)) {
     return res.status(409).json({ error: "Stop the active queue before changing browser connections." });

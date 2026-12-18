@@ -37,21 +37,17 @@ The browser is opened separately from the queue. This allows you to choose the t
 
 ## Connect to an existing Chrome or Edge browser (v1.6)
 
-Auto Developer can attach to an already-running Chromium-based browser through the Chrome DevTools Protocol (CDP), list its tabs, and use the ChatGPT tab you select.
+For the normal Chrome/Edge profile (including your existing signed-in session), install the [official Playwright Extension](https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm). In Auto Developer, choose Chrome or Edge and click **Connect using Playwright Extension**. Approve the connection and share the ChatGPT tab in the browser prompt. Then select that tab in Auto Developer and click **Connect selected tab**. This does not require a separate profile or remote-debugging port.
 
-1. Start Chrome or Edge with remote debugging enabled. The browser must use a dedicated user-data directory. For Chrome on Windows, run this as one PowerShell line:
+The extension is maintained by Microsoft and shares the browser tabs you explicitly choose with local Playwright automation. It reuses the active browser profile and login session. **Close browser** disconnects Auto Developer without closing the browser window.
 
-   `$chrome=(Get-Command chrome.exe -ErrorAction SilentlyContinue).Source; if(-not $chrome){$chrome="$env:ProgramFiles\Google\Chrome\Application\chrome.exe"}; Start-Process $chrome -ArgumentList '--remote-debugging-port=9222',"--user-data-dir=$env:LOCALAPPDATA\AutoDeveloper\chrome-cdp-profile"`
+### Advanced CDP endpoint
 
-2. Sign in to ChatGPT in that browser profile once, then open the conversation you want to automate.
-3. In Auto Developer, enter `http://127.0.0.1:9222`, click **Find open tabs**, select the ChatGPT tab, and click **Connect selected tab**.
-4. Load and start the prompt queue as usual. **Close browser** disconnects Auto Developer but leaves the external Chrome/Edge process and all its tabs open.
+You can also connect through a local CDP endpoint. Start Chrome with a dedicated debugging profile (Chrome 136+ requires a non-default user-data directory):
 
-Important:
-- A browser that was already started without remote debugging cannot be attached retroactively. Start a separate debugging-enabled browser instance using the command above.
-- Chrome 136 and newer ignores remote-debugging switches when they target the default Chrome user-data directory. The dedicated profile above is intentional; sign in to ChatGPT in it once.
-- The endpoint is restricted to loopback addresses on this computer. Do not expose the debugging port to your network or the internet. Anyone who can reach a CDP endpoint can control that browser session.
-- The original **Open ChatGPT** button remains available and continues to launch Auto Developer's separate persistent Playwright profile.
+`$chrome=(Get-Command chrome.exe -ErrorAction SilentlyContinue).Source; if(-not $chrome){$chrome="$env:ProgramFiles\Google\Chrome\Application\chrome.exe"}; Start-Process $chrome -ArgumentList '--remote-debugging-port=9222',"--user-data-dir=$env:LOCALAPPDATA\AutoDeveloper\chrome-cdp-profile"`
+
+Then enter `http://127.0.0.1:9222`, click **Find open tabs**, select ChatGPT and connect. A browser already running without remote debugging cannot be attached retroactively. Restrict the debugging endpoint to loopback; never expose it to the network. The original **Open ChatGPT** button remains available for Auto Developer's isolated persistent browser profile.
 
 ## Prompt queue format
 

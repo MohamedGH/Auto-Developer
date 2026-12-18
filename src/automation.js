@@ -28,6 +28,30 @@ function normalizeCdpEndpoint(value) {
   return url.href.replace(/\/$/, "");
 }
 
+function normalizeExtensionChannel(channel) {
+  const value = String(channel || "chrome").trim().toLowerCase();
+  if (!["chrome", "msedge", "chromium", "chrome-beta", "msedge-beta"].includes(value)) {
+    throw new Error("Choose a supported Chromium browser: Chrome, Edge, or Chromium.");
+  }
+  return value;
+}
+
+async function readBrowserTabs(browser) {
+  const tabs = [];
+  const contexts = browser.contexts();
+  for (let contextIndex = 0; contextIndex < contexts.length; contextIndex++) {
+    const pages = contexts[contextIndex].pages();
+    for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+      const page = pages[pageIndex];
+      if (page.isClosed()) continue;
+      const url = page.url();
+      if (/^(chrome|edge)-extension:|^devtools:/i.test(url)) continue;
+      tabs.push({ contextIndex, pageIndex, title: await page.title().catch(() => ""), url });
+    }
+  }
+  return tabs;
+}
+
 function selectBrowserPage(browser, contextIndex, pageIndex) {
   if (!Number.isInteger(contextIndex) || contextIndex < 0 ||
       !Number.isInteger(pageIndex) || pageIndex < 0) {
@@ -60,6 +84,85 @@ class AutomationRunner {
     this.page = null;
     this.userDataDir = path.join(__dirname, "..", "browser-profile");
     this.browserReady = false;
+  }
+
+  watchBrowserConnection(browser) {
+    browser.on("disconnected", () => {
+      if (this.browser !== browser) return;
+      this.browser = null;
+      this.context = null;
+      this.page = null;
+      this.connectionMode = null;
+      this.browserEndpoint = null;
+      this.browserReady = false;
+      this.state.browserStatus = "closed";
+      this.state.browserMode = null;
+      this.persist();
+      this.log({ type: "browser_disconnected" });
+    });
+  }
+
+  async openBrowserExtension(channel) {
+    if (this.browser || this.context) {
+      throw new Error("A browser session is already connected. Disconnect it before connecting another profile.");
+    }
+    const selectedChannel = normalizeExtensionChannel(channel);
+    const endpoint = "extension://" + selectedChannel;
+    let browser;
+    try {
+      browser = await this.browserType.connectOverCDP(endpoint, { timeout: 120000 });
+      const tabs = await readBrowserTabs(browser);
+      if (!tabs.length) {
+        throw new Error("No shared tabs were returned. Approve the connection and share the ChatGPT tab in the Playwright Extension page.");
+      }
+      this.browser = browser;
+      this.context = null;
+      this.page = null;
+      this.connectionMode = "extension";
+      this.browserEndpoint = endpoint;
+      this.browserReady = false;
+      this.watchBrowserConnection(browser);
+      this.state.browserStatus = "selecting";
+      this.state.browserMode = "extension";
+      this.persist();
+      this.log({ type: "browser_extension_connected", channel: selectedChannel, tabs: tabs.length });
+      return tabs;
+    } catch (error) {
+      if (this.browser === browser) {
+        this.browser = null;
+        this.context = null;
+        this.page = null;
+        this.connectionMode = null;
+        this.browserEndpoint = null;
+      }
+      if (browser) await browser.close().catch(() => {});
+      if (/timeout/i.test(error.message)) {
+        throw new Error("The Playwright Extension connection timed out. Install/enable the extension, approve the connection, and share at least one browser tab.");
+      }
+      throw error;
+    }
+  }
+
+  async selectConnectedBrowserTab(contextIndex, pageIndex) {
+    if (!this.browser || !this.browser.isConnected() || this.connectionMode !== "extension") {
+      throw new Error("Connect to your browser with the Playwright Extension before selecting a tab.");
+    }
+    const selected = selectBrowserPage(this.browser, contextIndex, pageIndex);
+    this.context = selected.context;
+    this.page = selected.page;
+    try {
+      await this.waitForComposer(15000);
+    } catch (error) {
+      this.context = null;
+      this.page = null;
+      throw new Error("The selected shared tab is not a ready ChatGPT conversation. Choose a tab on chatgpt.com. " + error.message);
+    }
+    this.browserReady = true;
+    this.state.browserStatus = "ready";
+    this.state.browserMode = "extension";
+    this.persist();
+    this.log({ type: "browser_extension_tab_selected", url: this.page.url() });
+    return { title: await this.page.title().catch(() => ""), url: this.page.url() };
   }
 
   pause() {
@@ -127,22 +230,7 @@ class AutomationRunner {
     let browser;
     try {
       browser = await this.browserType.connectOverCDP(safeEndpoint, { timeout: 10000 });
-      const tabs = [];
-      const contexts = browser.contexts();
-      for (let contextIndex = 0; contextIndex < contexts.length; contextIndex++) {
-        const pages = contexts[contextIndex].pages();
-        for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
-          const page = pages[pageIndex];
-          if (page.isClosed()) continue;
-          tabs.push({
-            contextIndex,
-            pageIndex,
-            title: await page.title().catch(() => ""),
-            url: page.url()
-          });
-        }
-      }
-      return tabs;
+      return await readBrowserTabs(browser);
     } catch (error) {
       if (/ECONNREFUSED|connect ECONNREFUSED|failed to connect|websocket error/i.test(error.message)) {
         throw new Error("Could not reach that browser. Start Chrome or Edge with remote debugging enabled and check the endpoint and port.");
@@ -170,19 +258,7 @@ class AutomationRunner {
       this.connectionMode = "cdp";
       this.browserEndpoint = safeEndpoint;
 
-      browser.on("disconnected", () => {
-        if (this.browser !== browser) return;
-        this.browser = null;
-        this.context = null;
-        this.page = null;
-        this.connectionMode = null;
-        this.browserEndpoint = null;
-        this.browserReady = false;
-        this.state.browserStatus = "closed";
-        this.state.browserMode = null;
-        this.persist();
-        this.log({ type: "browser_disconnected" });
-      });
+      this.watchBrowserConnection(browser);
 
       try {
         await this.waitForComposer(15000);
@@ -254,7 +330,7 @@ class AutomationRunner {
     this.connectionMode = null;
     this.browserEndpoint = null;
 
-    if (connectionMode === "cdp" && browser) {
+    if (["cdp", "extension"].includes(connectionMode) && browser) {
       // Disconnect only. The Chrome/Edge process and its tabs stay open.
       await browser.close().catch(() => {});
     } else if (context) {
@@ -546,4 +622,4 @@ class AutomationRunner {
   }
 }
 
-module.exports = { AutomationRunner, normalizeCdpEndpoint, selectBrowserPage };
+module.exports = { AutomationRunner, normalizeCdpEndpoint, normalizeExtensionChannel, selectBrowserPage };

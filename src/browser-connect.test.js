@@ -94,3 +94,32 @@ test("attaches to the chosen ChatGPT tab and disconnects without closing Chrome"
   assert.equal(browser.processStillOpen, true);
   assert.equal(runner.page, null);
 });
+
+test("starts an extension session, selects one shared tab and disconnects safely", async () => {
+  const pages = [
+    { isClosed: () => false, title: async () => "ChatGPT", url: () => "https://chatgpt.com/c/123" }
+  ];
+  const { browser, context } = createFakeBrowser(pages);
+  browser.isConnected = () => true;
+  const { runner, state } = createRunner(browser);
+  runner.waitForComposer = async () => {};
+  const tabs = await runner.openBrowserExtension("chrome");
+  assert.equal(tabs.length, 1);
+  assert.equal(state.browserStatus, "selecting");
+  assert.equal(state.browserMode, "extension");
+
+  const selected = await runner.selectConnectedBrowserTab(0, 0);
+  assert.equal(selected.title, "ChatGPT");
+  assert.equal(runner.context, context);
+  assert.equal(runner.page, pages[0]);
+  assert.equal(state.browserStatus, "ready");
+
+  await runner.closeBrowser();
+  assert.equal(browser.closeCalls, 1);
+  assert.equal(browser.processStillOpen, true);
+});
+
+test("rejects unsupported extension browser channels", async () => {
+  const { runner } = createRunner({ contexts: () => [], close: async () => {}, on() {} });
+  await assert.rejects(() => runner.openBrowserExtension("firefox"), /supported Chromium browser/i);
+});

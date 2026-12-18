@@ -44,10 +44,21 @@
       <div class="section-head">
         <div>
           <div class="eyebrow">ALREADY OPEN BROWSER</div>
-          <h2>Connect to an existing Chrome or Edge tab</h2>
+          <h2>Connect to your existing browser and choose a tab</h2>
           <p>Find the open tabs exposed by the browser's local debugging endpoint, then choose the ChatGPT conversation.</p>
         </div>
       </div>
+      <div class="browser-extension-row">
+        <label>Browser profile
+          <select id="browserExtensionChannel">
+            <option value="chrome">Google Chrome</option>
+            <option value="msedge">Microsoft Edge</option>
+          </select>
+        </label>
+        <button class="primary" id="connectExtensionBtn">Connect using Playwright Extension</button>
+        <a class="browser-extension-link" href="https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm" target="_blank" rel="noopener noreferrer">Install official extension</a>
+      </div>
+      <p class="browser-attach-help">Uses the normal browser profile and its signed-in tabs. Install the extension once, connect, then approve and share the ChatGPT tab when prompted.</p>
       <div class="browser-attach-fields">
         <label>Local debugging endpoint
           <input id="cdpEndpoint" type="url" value="http://127.0.0.1:9222" placeholder="http://127.0.0.1:9222">
@@ -60,7 +71,7 @@
         </label>
         <button class="primary" id="connectBrowserTabBtn" disabled>Connect selected tab</button>
       </div>
-      <p class="browser-attach-help"><strong>Requirement:</strong> the browser must have been started with <code>--remote-debugging-port</code> and a dedicated <code>--user-data-dir</code>. A normal Chrome window cannot be attached retroactively. See the README for the one-line PowerShell command.</p>
+      <p class="browser-attach-help"><strong>Advanced alternative:</strong> the debugging endpoint below requires Chrome/Edge to start with <code>--remote-debugging-port</code> and a dedicated <code>--user-data-dir</code>. The extension option above works with your normal open browser profile.</p>
     </section>
 
     <section class="panel analysis-panel">
