@@ -153,3 +153,29 @@ label{display:grid;gap:5px;margin:10px 0}input{width:100%;background:var(--panel
 .feature-remote-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:9px;margin-top:10px}
 @media(max-width:850px){.feature-form-grid{grid-template-columns:1fr}.feature-mode-fields{grid-template-columns:minmax(0,2fr) minmax(110px,.7fr)}}
 @media(max-width:520px){.feature-mode-fields,.feature-remote-row{grid-template-columns:1fr}.feature-form-footer{align-items:stretch;flex-direction:column}.feature-form-footer button{width:100%}.feature-patch-row{align-items:flex-start}.feature-patch-row i{flex:none}}
+
+/* Feature Development repair diagnostics */
+.repair-diagnostics{display:grid;gap:7px;margin:10px 0}
+.repair-diagnostic-heading{font-size:10px;color:#cbd6eb;font-weight:700;margin:3px 0}
+.repair-diagnostic{padding:9px 10px;border:1px solid #46536c;border-radius:7px;background:#111b2d;font-size:10px;line-height:1.5}
+.repair-diagnostic b{display:block;color:#e3eaff;font-weight:650}
+.repair-diagnostic small{display:block;margin-top:3px;color:#abb9d1;line-height:1.5}
+.repair-diagnostic.error{border-color:#874c5c;background:#2a1824}
+.repair-diagnostic.warning{border-color:#8b7241;background:#2b2417}
+.repair-diagnostic.success{border-color:#3e795f;background:#14291f}
+.repair-diagnostic.info{border-color:#4c6997;background:#14213a}
+.repair-run{margin-top:8px;padding:9px 10px;border:1px solid #3c4964;border-radius:8px;background:#111b2d}
+.repair-run>summary{cursor:pointer;color:#d4def2;font-size:10px;font-weight:650}
+.repair-run-summary,.repair-run-action{margin:8px 0 4px;color:#c0cde2;font-size:10px;line-height:1.5}
+.repair-run-action{color:#9eadd0}
+.repair-event{margin-top:7px;padding:8px 9px;border-left:3px solid #61718f;background:#0d1627;border-radius:4px}
+.repair-event>div{display:flex;justify-content:space-between;gap:8px;color:#dce5f6;font-size:10px}
+.repair-event>div span{color:#93a5c5;font-size:9px}
+.repair-event p{margin:4px 0;color:#c3d0e7;font-size:10px;line-height:1.5}
+.repair-event small{color:#9eafd0;font-size:9px;line-height:1.5}
+.repair-event.error{border-left-color:#d66b80}
+.repair-event.warning{border-left-color:#d7ad5b}
+.repair-event.success{border-left-color:#66bd91}
+.repair-event.info,.repair-event.started,.repair-event.completed{border-left-color:#7297d3}
+.history-meta,.history-action{display:block;color:#99aac8;font-size:9px;margin-top:4px}
+.history-action{color:#bac8e0}

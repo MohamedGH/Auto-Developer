@@ -69,9 +69,33 @@ function loadState() {
     const featureRepairLoop = loaded.featureProject && loaded.featureProject.pipeline && loaded.featureProject.pipeline.repairLoop;
     const featureRepairInterrupted = Boolean(featureRepairLoop && featureRepairLoop.status === "running");
     if (featureRepairInterrupted) {
+      const interruptedAt = new Date().toISOString();
+      const interruption = {
+        at: interruptedAt,
+        stage: "restart_recovery",
+        status: "interrupted",
+        severity: "error",
+        code: "REPAIR_INTERRUPTED_BY_RESTART",
+        message: "Auto Developer a redémarré pendant la réparation Feature Development. L'état du patch et de la conversation ChatGPT doit être contrôlé avant toute reprise.",
+        action: "Vérifiez les fichiers locaux, la dernière réponse dans ChatGPT et les résultats de validation. Ne relancez pas avant d'avoir confirmé si un patch a déjà été appliqué."
+      };
       featureRepairLoop.status = "interrupted";
-      featureRepairLoop.error = "Auto Developer restarted during Feature Development repair. Inspect the workspace and ChatGPT conversation before continuing.";
-      featureRepairLoop.finishedAt = new Date().toISOString();
+      featureRepairLoop.failureCode = interruption.code;
+      featureRepairLoop.error = interruption.message;
+      featureRepairLoop.summary = interruption.message;
+      featureRepairLoop.nextAction = interruption.action;
+      featureRepairLoop.finishedAt = interruptedAt;
+      featureRepairLoop.diagnostics = Array.isArray(featureRepairLoop.diagnostics) ? featureRepairLoop.diagnostics : [];
+      featureRepairLoop.diagnostics.push(interruption);
+      const interruptedAttempt = Array.isArray(featureRepairLoop.iterations)
+        ? featureRepairLoop.iterations[featureRepairLoop.iterations.length - 1]
+        : null;
+      if (interruptedAttempt) {
+        interruptedAttempt.status = "interrupted";
+        interruptedAttempt.finishedAt = interruptedAt;
+        interruptedAttempt.events = Array.isArray(interruptedAttempt.events) ? interruptedAttempt.events : [];
+        interruptedAttempt.events.push(interruption);
+      }
       loaded.featureProject.pipeline.status = "checks_failed";
       loaded.featureProject.pipeline.testsPassed = false;
       loaded.featureProject.status = "checks_failed";

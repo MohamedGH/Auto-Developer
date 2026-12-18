@@ -213,3 +213,12 @@ Feature implementation is AI-assisted, not guaranteed: inspect each plan and pat
 
 
 Feature Development also supports an automatic repair loop after an authorized validation run fails. The user must explicitly consent and choose 1–3 attempts. Auto Developer sends redacted/bounded failure output to the active ChatGPT conversation, applies only a guarded unified patch against the approved workspace baseline (tests and validation/dependency manifests remain protected), and reruns only the checks approved during the initial feature validation. A restart marks the loop interrupted; no automatic resume or Git commit/push occurs.
+
+
+## Feature Development repair diagnostics (v1.10.0)
+
+The automatic repair panel now explains why a repair cannot start and records a diagnostic timeline for each attempt. Preflight checks identify a missing/failed validation run, absent test output, missing approved commands, incomplete patch hashes, a missing workspace, missing user consent, an active automation, or an unavailable ChatGPT session. A blocked start is persisted in the activity history.
+
+For each repair attempt, the dashboard records prompt preparation, the ChatGPT request/response, patch validation and application, and the post-patch validation result. Failures are classified with a specific code, a plain-language explanation, and a suggested next action. ChatGPT timeouts explicitly warn that the request may already have been submitted; inspect the conversation before retrying. Previous repair runs and their event timelines remain available in the Feature Development history, while the global activity history also records the diagnostic stage and action.
+
+A patch that is rejected by a safety or workspace-integrity check is not applied. Failed post-repair checks show the exact command status and point to the captured validation output. Automatic repair still uses only previously approved checks and never commits or pushes changes.

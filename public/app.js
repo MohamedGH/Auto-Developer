@@ -439,13 +439,21 @@ async function refreshHistory() {
   try {
     const rows = await api("/api/history");
     $("history").innerHTML = rows.length ? rows.map(row => {
-      const isError = String(row.type || "").includes("error");
+      const isError = /error|blocked|failed|interrupted|stopped/i.test(String(row.type || ""));
       const summary = row.prompt || row.response || row.message ||
         (row.completed || row.count ? String(row.completed || row.count) : "");
+      const metadata = [
+        row.stage ? "Étape : " + row.stage : "",
+        row.code ? "Diagnostic : " + row.code : "",
+        Number.isInteger(row.iteration) ? "Tentative " + row.iteration : ""
+      ].filter(Boolean).join(" · ");
       return '<article class="history-item"><div class="history-top"><time>' +
         escapeHtml(new Date(row.at).toLocaleString()) + '</time><span class="task-status ' +
         (isError ? "error" : "completed") + '">' + escapeHtml(row.type || "event") +
-        '</span></div><p>' + escapeHtml(String(summary).slice(0, 2400)) + '</p></article>';
+        '</span></div>' + (metadata ? '<small class="history-meta">' + escapeHtml(metadata) + '</small>' : '') +
+        '<p>' + escapeHtml(String(summary).slice(0, 2400)) + '</p>' +
+        (row.action ? '<small class="history-action">Action : ' + escapeHtml(row.action) + '</small>' : '') +
+        '</article>';
     }).join("") : '<div class="empty-state">No activity yet.</div>';
   } catch (error) {
     console.error(error);
@@ -895,27 +903,107 @@ function renderFeatureProject(project, queue) {
   const repairRunning = Boolean(repairLoop && repairLoop.status === "running");
   const showRepairLoop = pipeline.status === "checks_failed" || Boolean(repairLoop);
   $("featureRepairLoopSection").hidden = !showRepairLoop;
+
+  const repairBusy = Boolean(lastState && ["running", "paused", "stopping"].includes(lastState.status));
+  const consentGiven = $("featureRepairConsent").checked;
+  const browserReady = Boolean(lastState && lastState.browserStatus === "ready");
+  const approvedChecks = Array.isArray(pipeline.approvedCheckIds) && pipeline.approvedCheckIds.length > 0;
+  const hasPatchBaseline = Array.isArray(pipeline.changedFiles) && pipeline.changedFiles.length > 0 &&
+    pipeline.fileHashes && pipeline.changedFiles.every(file => Boolean(pipeline.fileHashes[file]));
+  const failedChecksAvailable = Array.isArray(pipeline.checkResults) &&
+    pipeline.checkResults.some(result => result && result.status !== "passed");
+  const preflight = [];
+  if (pipeline.status !== "checks_failed" || pipeline.testsPassed !== false) {
+    preflight.push({ code: "VALIDATION_NOT_FAILED", severity: "error", message: "La validation ne présente pas d'échec exploitable.", action: "Relancez les vérifications Feature Development." });
+  }
+  if (!failedChecksAvailable) {
+    preflight.push({ code: "FAILED_CHECK_OUTPUT_MISSING", severity: "error", message: "La sortie d'au moins une commande en échec manque.", action: "Relancez les vérifications pour capturer leur sortie." });
+  }
+  if (!approvedChecks) {
+    preflight.push({ code: "APPROVED_CHECKS_MISSING", severity: "error", message: "Aucune commande de validation autorisée n'est enregistrée.", action: "Relancez les vérifications et confirmez leur exécution." });
+  }
+  if (!hasPatchBaseline) {
+    preflight.push({ code: "PATCH_BASELINE_MISSING", severity: "error", message: "Le référentiel d'intégrité des fichiers modifiés est incomplet.", action: "Réappliquez les patches puis relancez les vérifications." });
+  }
+  if (!browserReady) {
+    preflight.push({ code: "CHATGPT_SESSION_NOT_READY", severity: "error", message: "La session ChatGPT ou la conversation cible n'est pas prête.", action: "Ouvrez ChatGPT, connectez-vous et sélectionnez la conversation à utiliser." });
+  }
+  if (repairBusy) {
+    preflight.push({ code: "AUTOMATION_BUSY", severity: "error", message: "Une autre automation est en cours.", action: "Arrêtez-la ou attendez sa fin avant de lancer la réparation." });
+  }
+  if (!consentGiven) {
+    preflight.push({ code: "CONSENT_REQUIRED", severity: "warning", message: "Votre autorisation explicite est requise.", action: "Cochez l'autorisation d'envoyer les sorties de tests à ChatGPT et d'appliquer les patches." });
+  }
+
   $("featureRepairConsent").disabled = repairRunning || pipeline.testsPassed === true;
   $("featureRepairMax").disabled = repairRunning || pipeline.testsPassed === true;
   $("featureRepairBtn").hidden = !showRepairLoop || repairRunning || pipeline.testsPassed === true;
   $("featureRepairBtn").disabled = !showRepairLoop || repairRunning || pipeline.testsPassed === true ||
-    !$("featureRepairConsent").checked || !(lastState && lastState.browserStatus === "ready") ||
-    Boolean(lastState && ["running", "paused", "stopping"].includes(lastState.status));
+    preflight.some(item => item.severity === "error" || item.code === "CONSENT_REQUIRED");
+  $("featureRepairPreflight").innerHTML = repairRunning
+    ? '<div class="repair-diagnostic info"><b>Diagnostic en cours</b><p>Les prérequis ont été validés. Consultez la dernière étape ci-dessous.</p></div>'
+    : preflight.length
+      ? '<div class="repair-diagnostic-heading">Conditions de démarrage</div>' + preflight.map(item =>
+          '<div class="repair-diagnostic ' + escapeHtml(item.severity) + '"><b>' + escapeHtml(item.code) + ' · ' +
+          escapeHtml(item.message) + '</b><small>Action : ' + escapeHtml(item.action) + '</small></div>'
+        ).join("")
+      : '<div class="repair-diagnostic success"><b>Prérequis validés</b><small>La réparation peut démarrer après confirmation finale.</small></div>';
+
+  const lastAttempt = repairLoop && Array.isArray(repairLoop.iterations) ? repairLoop.iterations[repairLoop.iterations.length - 1] : null;
+  const lastEvent = lastAttempt && Array.isArray(lastAttempt.events) ? lastAttempt.events[lastAttempt.events.length - 1] : null;
   $("featureRepairStatus").textContent = repairLoop
-    ? (repairLoop.status === "running"
-      ? "ChatGPT is diagnosing the latest Feature Development validation failure. Each patch is checked against the approved workspace before the same tests are rerun."
-      : repairLoop.summary || repairLoop.error || ("Last Feature Development repair status: " + repairLoop.status))
-    : "The latest validation failed. Choose an attempt limit and explicitly authorize sending its output to ChatGPT.";
-  $("featureRepairHistory").innerHTML = repairLoop && Array.isArray(repairLoop.iterations)
-    ? repairLoop.iterations.map(record =>
-      '<details class="repair-attempt"><summary>Attempt ' + escapeHtml(record.iteration) + ' · ' + escapeHtml(record.status) + '</summary>' +
-      (record.patchFiles ? '<p>Patch files: ' + escapeHtml(record.patchFiles.join(", ")) + '</p>' : '') +
-      (record.response ? '<details><summary>ChatGPT response and proposed patch</summary><pre>' + escapeHtml(record.response) + '</pre></details>' : '') +
-      (record.validation ? '<details><summary>Validation result</summary><pre>' + escapeHtml(JSON.stringify(record.validation, null, 2)) + '</pre></details>' : '') +
-      (record.error ? '<p class="task-error">' + escapeHtml(record.error) + '</p>' : '') +
-      '</details>'
-    ).join("")
-    : "";
+    ? (repairRunning
+      ? "Tentative " + (repairLoop.currentIteration || 1) + "/" + repairLoop.maxIterations + " · " +
+        (lastEvent ? lastEvent.message : "La réparation automatique est en cours.")
+      : [repairLoop.summary || repairLoop.error || ("Statut de la réparation : " + repairLoop.status),
+         repairLoop.nextAction ? "Action suivante : " + repairLoop.nextAction : ""].filter(Boolean).join(" "))
+    : "La dernière validation a échoué. Consultez les prérequis, choisissez le nombre de tentatives et donnez votre autorisation.";
+
+  function renderRepairEvents(events) {
+    return (events || []).map(event =>
+      '<div class="repair-event ' + escapeHtml(event.severity || event.status || "info") + '">' +
+      '<div><b>' + escapeHtml(event.stage || "Étape") + '</b><span>' + escapeHtml(event.code || event.status || "") + '</span></div>' +
+      '<p>' + escapeHtml(event.message || "") + '</p>' +
+      (event.action ? '<small>Action : ' + escapeHtml(event.action) + '</small>' : '') +
+      '</div>'
+    ).join("");
+  }
+  function renderRepairRun(run, title) {
+    const records = (run && run.iterations) || [];
+    const blockers = (run && (run.lastBlockers || run.blockers)) || [];
+    return '<details class="repair-run"><summary>' + escapeHtml(title) + ' · ' +
+      escapeHtml(run && run.status || "historique") + '</summary>' +
+      (run && run.summary ? '<p class="repair-run-summary">' + escapeHtml(run.summary) + '</p>' : '') +
+      (run && run.nextAction ? '<p class="repair-run-action">Action : ' + escapeHtml(run.nextAction) + '</p>' : '') +
+      (blockers.length ? '<div class="repair-diagnostic-list">' + blockers.map(item =>
+        '<div class="repair-diagnostic error"><b>' + escapeHtml(item.code || "BLOCAGE") + ' · ' +
+        escapeHtml(item.message || "") + '</b><small>Action : ' + escapeHtml(item.action || "") + '</small></div>'
+      ).join("") + '</div>' : '') +
+      records.map(record =>
+        '<details class="repair-attempt"><summary>Tentative ' + escapeHtml(record.iteration) + ' · ' +
+        escapeHtml(record.status) + (record.stage ? ' · ' + escapeHtml(record.stage) : '') + '</summary>' +
+        renderRepairEvents(record.events) +
+        (record.patchFiles ? '<p>Fichiers du patch : ' + escapeHtml(record.patchFiles.join(", ")) + '</p>' : '') +
+        (record.response ? '<details><summary>Réponse ChatGPT et patch proposé</summary><pre>' + escapeHtml(record.response) + '</pre></details>' : '') +
+        (record.validation ? '<details><summary>Résultats de validation</summary><pre>' + escapeHtml(JSON.stringify(record.validation, null, 2)) + '</pre></details>' : '') +
+        (record.error && !record.events?.some(event => event.message === record.error)
+          ? '<p class="task-error">' + escapeHtml(record.error) + '</p>' : '') +
+        '</details>'
+      ).join("") +
+      '</details>';
+  }
+  const previousRuns = repairLoop && Array.isArray(repairLoop.previousRuns) ? repairLoop.previousRuns : [];
+  const previousHtml = previousRuns.map((run, index) => renderRepairRun(run, "Exécution précédente " + (index + 1))).join("");
+  const preflightHistory = repairLoop && Array.isArray(repairLoop.preflightHistory) ? repairLoop.preflightHistory : [];
+  const preflightHtml = preflightHistory.map((entry, index) =>
+    '<details class="repair-run"><summary>Blocage avant démarrage ' + (index + 1) + '</summary>' +
+    (entry.blockers || []).map(item =>
+      '<div class="repair-diagnostic error"><b>' + escapeHtml(item.code) + ' · ' + escapeHtml(item.message) +
+      '</b><small>Action : ' + escapeHtml(item.action) + '</small></div>'
+    ).join("") + '</details>'
+  ).join("");
+  const currentHtml = repairLoop ? renderRepairRun(repairLoop, "Exécution actuelle") : "";
+  $("featureRepairHistory").innerHTML = previousHtml + preflightHtml + currentHtml;
   const canPublish = pipeline.status === "checks_passed" || pipeline.status === "checks_skipped";
   $("featurePublishArea").hidden = !canPublish && pipeline.status !== "pushed";
   const branch = project.branch || "main";
