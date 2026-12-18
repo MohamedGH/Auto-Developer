@@ -412,6 +412,7 @@ function render(state) {
   renderQueue(queue);
   renderAnalysis(state.analysis);
   renderFixPipeline(state.analysis && state.analysis.patchPipeline, queue);
+  renderFeatureProject(state.featureProject, queue);
 
   if (browserStatus === "ready" && state.status === "idle") {
     setNotice("ChatGPT is ready. Select the conversation in the browser, then start the queue.", "success");
@@ -790,3 +791,214 @@ $("refreshBtn").addEventListener("click", refreshHistory);
 refreshState().then(refreshHistory);
 setInterval(refreshState, 1600);
 setInterval(refreshHistory, 8000);
+
+
+
+function renderFeatureProject(project, queue) {
+  const summary = $("featureProjectSummary");
+  const planArea = $("featurePlanArea");
+  const implementationArea = $("featureImplementationArea");
+  const remoteArea = $("featureRemoteArea");
+  if (!project) {
+    summary.hidden = true; planArea.hidden = true; implementationArea.hidden = true; remoteArea.hidden = true;
+    return;
+  }
+  summary.hidden = false;
+  const localNew = project.mode === "local_new";
+  summary.innerHTML =
+    '<div class="analysis-metrics">' +
+      '<div><strong>' + escapeHtml((project.features || []).length) + '</strong><span>Requested features</span></div>' +
+      '<div><strong>' + escapeHtml(project.summary && project.summary.fileCount || 0) + '</strong><span>Project files inspected</span></div>' +
+      '<div><strong>' + escapeHtml(project.summary && project.summary.contextFilesCount || 0) + '</strong><span>Files sent as context</span></div>' +
+      '<div><strong>' + escapeHtml((project.summary && project.summary.sensitiveFilesCount) || 0) + '</strong><span>Sensitive files excluded</span></div>' +
+    '</div>' +
+    '<div class="analysis-meta"><b>' + escapeHtml(project.repository || project.name || "Project") + '</b> · ' +
+      (localNew ? 'new local Git project' : 'existing repository') + ' · branch ' + escapeHtml(project.branch || "main") +
+      ' · ' + escapeHtml((project.summary && project.summary.stack || []).join(", ") || "Stack not identified") + '</div>' +
+    (project.baseCommit ? '<div class="analysis-meta">Base commit: <code>' + escapeHtml(project.baseCommit.slice(0, 12)) + '</code></div>' : '') +
+    (project.error ? '<p class="analysis-warning">' + escapeHtml(project.error) + '</p>' : '');
+
+  const planReady = project.planStatus === "ready";
+  planArea.hidden = !project.planResponse && !["queued", "running", "error"].includes(project.planStatus);
+  $("featurePlanStatus").textContent = project.planStatus === "ready"
+    ? "Plan received. Review the ChatGPT response and build the implementation queue when ready."
+    : project.planStatus === "running" ? "ChatGPT is analyzing the repository and preparing the feature plan."
+      : project.planStatus === "queued" ? "Project prepared. Connect ChatGPT, then start the queue to generate the plan."
+        : project.planStatus === "error" ? "The feature planning step failed. Review the queue error and retry."
+          : "Feature plan status: " + (project.planStatus || project.status);
+  $("buildFeatureQueueBtn").disabled = !planReady || ["running", "paused", "stopping"].includes(lastState && lastState.status);
+  $("featurePlanResponse").textContent = project.planResponse || "";
+  $("featurePlanResponseDetails").hidden = !project.planResponse;
+  $("featureItems").innerHTML = (project.features || []).map(feature =>
+    '<div class="feature-item"><span class="task-status ' + escapeHtml(feature.status || "pending") + '">' +
+    escapeHtml(String(feature.status || "requested").replace(/_/g, " ")) + '</span><span><b>' +
+    escapeHtml(feature.title) + '</b><small>' + escapeHtml(feature.priority) + ' · ' +
+    escapeHtml(feature.description) + '</small></span></div>'
+  ).join("");
+
+  remoteArea.hidden = !localNew;
+  $("featureRemoteStatus").textContent = project.remoteUrl
+    ? "GitHub remote attached: " + project.remoteUrl
+    : "No GitHub remote attached yet. Create an empty GitHub repository before attaching it.";
+  if (project.remoteUrl && document.activeElement !== $("featureRemoteUrlAfter")) $("featureRemoteUrlAfter").value = project.remoteUrl;
+
+  const featureItems = (queue || []).filter(item => item.kind === "feature");
+  const patchBoxes = Array.from($("featurePatchList").querySelectorAll(".feature-patch-checkbox"));
+  const selectedPatches = new Set(patchBoxes.filter(input => input.checked).map(input => input.value));
+  implementationArea.hidden = !featureItems.length && !project.pipeline;
+  $("featurePatchList").innerHTML = featureItems.length ? featureItems.map(item => {
+    const feature = (project.features || []).find(entry => entry.id === item.featureId);
+    const canApply = item.status === "completed" && item.patchStatus === "ready";
+    return '<label class="feature-patch-row"><input class="feature-patch-checkbox" type="checkbox" value="' + escapeHtml(item.id) + '"' +
+      (selectedPatches.has(item.id) ? " checked" : "") + (!canApply ? " disabled" : "") + '>' +
+      '<span><b>' + escapeHtml(feature ? feature.title : item.label) + '</b><small>' +
+      escapeHtml(canApply ? (item.patchFiles || []).join(", ") : (item.patchError || item.error || item.status)) +
+      '</small></span><i class="task-status ' + (canApply ? "completed" : escapeHtml(item.status)) + '">' +
+      escapeHtml(item.patchStatus || item.status) + '</i></label>';
+  }).join("") : '<div class="empty-state">No implementation tasks yet. Complete the plan and generate the task queue.</div>';
+  const selectedCount = $("featurePatchList").querySelectorAll(".feature-patch-checkbox:checked").length;
+  $("featurePatchCount").textContent = selectedCount + " valid patch(es) selected";
+  $("applyFeaturePatchesBtn").disabled = selectedCount === 0 || Boolean(project.pipeline) ||
+    ["running", "paused", "stopping"].includes(lastState && lastState.status);
+
+  const pipeline = project.pipeline;
+  if (!pipeline) {
+    $("featurePipelineBadge").textContent = "Awaiting patches";
+    $("featurePatchStatus").textContent = "Run the implementation tasks in ChatGPT. Review patch responses and select valid patches to apply.";
+    $("featureChangedFiles").innerHTML = "";
+    $("featureValidationArea").hidden = true; $("featurePublishArea").hidden = true;
+    return;
+  }
+  $("featurePipelineBadge").textContent = String(pipeline.status || "pending").replace(/_/g, " ");
+  $("featurePatchStatus").textContent = pipeline.status === "pushed" && pipeline.push
+    ? "Published commit " + pipeline.push.commit + " to " + pipeline.push.branch + "."
+    : pipeline.pushError || pipeline.checkError || "Feature patch pipeline: " + pipeline.status;
+  $("featureChangedFiles").innerHTML = (pipeline.changedFiles || []).map(file =>
+    '<div class="pipeline-file"><span class="task-status completed">changed</span><code>' + escapeHtml(file) + '</code></div>'
+  ).join("");
+  const showValidation = ["applied", "checks_failed", "checks_passed", "checks_skipped", "pushed"].includes(pipeline.status);
+  $("featureValidationArea").hidden = !showValidation;
+  const commands = (pipeline.availableChecks || []).filter(command => !command.unavailable);
+  $("featureValidationCommands").innerHTML = commands.length
+    ? commands.map(command => '<div class="validation-command"><icon name="terminal" size="xs"></icon><code>' + escapeHtml(command.label) + '</code></div>').join("")
+    : '<div class="empty-state">No recognized test, lint, type-check or build command was found.</div>';
+  $("runFeatureChecksBtn").hidden = commands.length === 0 || !["applied", "checks_failed"].includes(pipeline.status);
+  $("featureNoChecksArea").hidden = commands.length > 0 || !["applied", "checks_failed"].includes(pipeline.status);
+  $("featureValidationResults").innerHTML = (pipeline.checkResults || []).map(result =>
+    '<div class="validation-result"><span class="task-status ' + (result.status === "passed" ? "completed" : "error") + '">' +
+    escapeHtml(result.status) + '</span><b>' + escapeHtml(result.label) + '</b>' +
+    (result.output ? '<details><summary>Show output</summary><pre>' + escapeHtml(result.output) + '</pre></details>' : '') +
+    '</div>'
+  ).join("");
+  const canPublish = pipeline.status === "checks_passed" || pipeline.status === "checks_skipped";
+  $("featurePublishArea").hidden = !canPublish && pipeline.status !== "pushed";
+  const branch = project.branch || "main";
+  const phrase = pipeline.status === "checks_skipped" ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
+  $("featurePushPhrase").textContent = phrase;
+  $("featurePushConfirmation").placeholder = phrase;
+  $("pushFeatureChangesBtn").disabled = !canPublish || $("featurePushConfirmation").value !== phrase ||
+    Boolean(lastState && ["running", "paused", "stopping"].includes(lastState.status));
+  if (pipeline.status === "pushed" && pipeline.push) {
+    $("featurePushResult").textContent = "Commit " + pipeline.push.commit + " pushed to " + pipeline.push.branch + ".";
+    $("pushFeatureChangesBtn").disabled = true;
+  } else $("featurePushResult").textContent = pipeline.pushError || "";
+}
+
+$("featureMode").addEventListener("change", () => {
+  const isNew = $("featureMode").value === "new";
+  $("featureExistingFields").hidden = isNew;
+  $("featureNewFields").hidden = !isNew;
+});
+
+$("prepareFeaturesBtn").addEventListener("click", async () => {
+  const features = $("featureRequests").value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  if (!features.length) { setNotice("Enter at least one feature request, one per line.", "warning"); return; }
+  const mode = $("featureMode").value;
+  const body = {
+    mode, description: $("featureProjectDescription").value.trim(), features,
+    ...(mode === "new" ? { name: $("featureProjectName").value.trim() }
+      : { repoUrl: $("featureRepoUrl").value.trim(), branch: $("featureRepoBranch").value.trim() })
+  };
+  $("prepareFeaturesBtn").disabled = true;
+  try {
+    const result = await api("/api/features/prepare", body);
+    render(result);
+    setNotice("Project prepared and feature plan added to the ChatGPT queue. Connect a conversation and start the queue.", "success");
+    $("featureManagerPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+  } catch (error) { setNotice(error.message, "error"); }
+  finally { $("prepareFeaturesBtn").disabled = false; }
+});
+
+$("buildFeatureQueueBtn").addEventListener("click", async () => {
+  if (!confirm("Generate one ChatGPT implementation task for each requested feature? Each task returns a unified Git patch; no files are changed until you apply selected patches.")) return;
+  try {
+    const result = await api("/api/features/queue", {});
+    render(result);
+    setNotice("Implementation queue created. Run the tasks in ChatGPT, then review the generated patches.", "success");
+  } catch (error) { setNotice(error.message, "error"); }
+});
+
+$("featurePatchList").addEventListener("change", () => {
+  if (lastState && lastState.featureProject) renderFeatureProject(lastState.featureProject, lastState.queue || []);
+});
+
+$("applyFeaturePatchesBtn").addEventListener("click", async () => {
+  const itemIds = Array.from($("featurePatchList").querySelectorAll(".feature-patch-checkbox:checked")).map(input => input.value);
+  if (!itemIds.length) return;
+  if (!confirm("Apply " + itemIds.length + " selected feature patch(es) to the local repository? All selected diffs will be checked and applied as one transaction.")) return;
+  try {
+    const result = await api("/api/features/apply", { itemIds });
+    render(result);
+    setNotice("Feature patches applied locally. Review changed files and authorize the detected checks.", "success");
+  } catch (error) { setNotice(error.message, "error"); }
+});
+
+$("runFeatureChecksBtn").addEventListener("click", async () => {
+  const commands = lastState && lastState.featureProject && lastState.featureProject.pipeline
+    ? (lastState.featureProject.pipeline.availableChecks || []).filter(command => !command.unavailable) : [];
+  if (!commands.length) return;
+  if (!confirm("These repository-defined commands may execute code:\n\n" + commands.map(command => command.label).join("\n") + "\n\nRun all detected checks now?")) return;
+  try {
+    const result = await api("/api/features/checks", { confirm: true });
+    render(result);
+    const passed = result.featureProject.pipeline.testsPassed === true;
+    setNotice(passed ? "All feature validation checks passed." : "Feature validation failed. Review the command output before proceeding.", passed ? "success" : "error");
+  } catch (error) { setNotice(error.message, "error"); refreshState(); }
+});
+
+$("skipFeatureChecksBtn").addEventListener("click", async () => {
+  if (!confirm("No automated validation command was detected. Accept the risk of publishing without automated tests?")) return;
+  try {
+    const result = await api("/api/features/checks", { confirm: true, skipNoChecks: true, confirmation: "I ACCEPT NO AUTOMATED TESTS" });
+    render(result);
+    setNotice("No-tests override recorded. Publication still requires exact branch confirmation.", "warning");
+  } catch (error) { setNotice(error.message, "error"); }
+});
+
+$("connectFeatureRemoteBtn").addEventListener("click", async () => {
+  const repoUrl = $("featureRemoteUrlAfter").value.trim() || $("featureRemoteUrl").value.trim();
+  if (!repoUrl) return;
+  if (!confirm("Attach this GitHub URL as origin? The repository must already exist and be empty. No code will be pushed yet.")) return;
+  try {
+    const result = await api("/api/features/connect-remote", { repoUrl });
+    render(result);
+    setNotice("GitHub remote attached. Changes will be pushed only after validation and exact confirmation.", "success");
+  } catch (error) { setNotice(error.message, "error"); }
+});
+
+$("featurePushConfirmation").addEventListener("input", () => {
+  if (lastState && lastState.featureProject) renderFeatureProject(lastState.featureProject, lastState.queue || []);
+});
+
+$("pushFeatureChangesBtn").addEventListener("click", async () => {
+  const phrase = $("featurePushPhrase").textContent;
+  if ($("featurePushConfirmation").value !== phrase) return;
+  const project = lastState && lastState.featureProject;
+  if (!project) return;
+  if (!confirm("Commit only the validated feature files and push to " + (project.remoteUrl || project.repoUrl || "origin") + " on " + project.branch + "?")) return;
+  try {
+    const result = await api("/api/features/push", { confirmation: phrase });
+    render(result);
+    setNotice("Feature changes committed and pushed.", "success");
+  } catch (error) { setNotice(error.message, "error"); refreshState(); }
+});

@@ -1,15 +1,15 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "private": true,
-  "description": "Guided repository analysis with expanded bug, security and performance heuristics",
+  "description": "Controlled feature development, repository analysis and ChatGPT-assisted code automation",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/automation.js && node --check src/analysis.js && node --check src/fix-pipeline.js && node --check public/app.js",
+    "check": "node --check src/server.js && node --check src/automation.js && node --check src/analysis.js && node --check src/fix-pipeline.js && node --check src/features.js && node --check public/app.js",
     "test": "node --test src/*.test.js"
   },
   "dependencies": {

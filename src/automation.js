@@ -520,6 +520,14 @@ class AutomationRunner {
         item.status = "running";
         item.attempts = (item.attempts || 0) + 1;
         item.error = null;
+        if (item.kind === "feature_plan" && this.state.featureProject) {
+          this.state.featureProject.planStatus = "running";
+          this.state.featureProject.status = "planning";
+        }
+        if (item.kind === "feature" && this.state.featureProject) {
+          const feature = this.state.featureProject.features.find(entry => entry.id === item.featureId);
+          if (feature) feature.status = "running";
+        }
         this.persist();
         this.log({ type: "prompt_started", index: i + 1, prompt: item.text, attempt: item.attempts });
 
@@ -531,6 +539,35 @@ class AutomationRunner {
           item.response = response;
           item.status = "completed";
           item.error = null;
+
+          if (item.kind === "feature_plan" && this.state.featureProject &&
+              item.featureProjectId === this.state.featureProject.id) {
+            this.state.featureProject.planResponse = String(response || "").slice(0, 60000);
+            this.state.featureProject.planStatus = "ready";
+            this.state.featureProject.status = "plan_ready";
+            this.state.featureProject.planCompletedAt = new Date().toISOString();
+            this.log({ type: "feature_plan_completed", repository: this.state.featureProject.repository });
+          }
+
+          if (item.kind === "feature" && this.state.featureProject) {
+            const feature = this.state.featureProject.features.find(entry => entry.id === item.featureId);
+            try {
+              const parsedPatch = extractUnifiedPatch(response);
+              item.patch = parsedPatch.patch;
+              item.patchFiles = parsedPatch.files;
+              item.patchStatus = "ready";
+              item.patchError = null;
+              if (feature) feature.status = "patch_ready";
+              this.log({ type: "feature_patch_ready", featureId: item.featureId, files: parsedPatch.files });
+            } catch (patchError) {
+              item.patch = null;
+              item.patchFiles = [];
+              item.patchStatus = "invalid";
+              item.patchError = patchError.message;
+              if (feature) feature.status = "needs_revision";
+              this.log({ type: "feature_patch_invalid", featureId: item.featureId, message: patchError.message });
+            }
+          }
 
           if (item.kind === "analysis" && this.state.analysis) {
             try {
@@ -575,6 +612,14 @@ class AutomationRunner {
         } catch (error) {
           item.status = "error";
           item.error = error.message;
+          if (item.kind === "feature_plan" && this.state.featureProject) {
+            this.state.featureProject.planStatus = "error";
+            this.state.featureProject.status = "error";
+          }
+          if (item.kind === "feature" && this.state.featureProject) {
+            const feature = this.state.featureProject.features.find(entry => entry.id === item.featureId);
+            if (feature) feature.status = "error";
+          }
           this.state.lastError = error.message;
           this.state.currentPrompt = item.text;
           this.state.status = this.stopRequested ? "stopped" : "error";

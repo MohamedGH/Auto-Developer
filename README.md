@@ -201,3 +201,12 @@ The repository scan now combines line-level indicators with bounded multi-line p
 ### ChatGPT tab discovery and remembered selection (v1.7)
 
 Auto Developer filters discovered tabs to `chatgpt.com` conversations, automatically selects the last conversation you used when it is present, and remembers the selected conversation across dashboard/server restarts in its local state file. If that exact tab is unavailable, it falls back to another currently available ChatGPT tab. The extension flow lists only tabs explicitly shared with the Playwright Extension; CDP discovery lists tabs exposed by the local debugging endpoint. No tab contents are read during discovery.
+
+
+## Feature Development (v1.8.0)
+
+Auto Developer now includes a feature-backlog workflow. Enter 1–15 feature requests (one per line; optional `[critical]`, `[high]`, `[medium]` or `[low]` prefix), choose an existing GitHub repository or initialize a new local Git project, and prepare a repository-aware plan with ChatGPT. After reviewing the plan, generate one implementation task per feature. Each task must return a standard unified diff inside an `AUTO_DEVELOPER_PATCH` marker. Select completed patches and apply them together to the local workspace; the patch pipeline checks paths, the analyzed base commit and applicability before writing files. Detected test/lint/type/build commands require explicit confirmation. Commit and push is a separate action with exact branch confirmation.
+
+For a new local project, Auto Developer creates a `main` Git repository with a README and `.gitignore`. To publish it on GitHub, first create an **empty** GitHub repository, attach its URL as `origin` in the Feature Development panel, then validate and confirm the initial push. Git credentials are supplied by the local Git Credential Manager / Git configuration; Auto Developer does not store a GitHub token. The app does not create GitHub repositories through the GitHub website/API.
+
+Feature implementation is AI-assisted, not guaranteed: inspect each plan and patch, run the available project checks, and review manual setup and any unimplemented requirements before publishing. Multiple feature patches are applied as one batch so incompatible diffs fail before partial publication.

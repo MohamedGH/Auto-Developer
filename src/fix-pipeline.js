@@ -381,9 +381,19 @@ async function commitAndPush(input) {
   const head = (await git(input.workspacePath, ["rev-parse", "HEAD"])).stdout.trim();
   if (head !== input.baseCommit) throw new Error("The local HEAD no longer matches the analyzed base commit.");
 
-  await git(input.workspacePath, ["fetch", "--no-tags", "--depth=1", "origin", branch], 120000);
-  const remoteHead = (await git(input.workspacePath, ["rev-parse", "FETCH_HEAD"])).stdout.trim();
-  if (remoteHead !== input.baseCommit) throw new Error("The remote branch changed since analysis. Re-scan the latest branch before publishing.");
+  let remoteBranchExists = true;
+  let remoteHead = "";
+  try {
+    await git(input.workspacePath, ["fetch", "--no-tags", "--depth=1", "origin", branch], 120000);
+    remoteHead = (await git(input.workspacePath, ["rev-parse", "FETCH_HEAD"])).stdout.trim();
+  } catch (fetchError) {
+    const remoteRefs = await git(input.workspacePath, ["ls-remote", "--heads", "origin", branch], 120000)
+      .catch(() => { throw new Error("Could not verify the GitHub remote branch. Check the URL, network and Git credentials. " + fetchError.message); });
+    if (remoteRefs.stdout.trim()) throw new Error("Could not fetch the existing remote branch. Publication cancelled: " + fetchError.message);
+    if (input.allowInitialPush !== true) throw new Error("The remote branch does not exist. Initial publication is allowed only for a newly created local project.");
+    remoteBranchExists = false;
+  }
+  if (remoteBranchExists && remoteHead !== input.baseCommit) throw new Error("The remote branch changed since analysis. Re-scan the latest branch before publishing.");
 
   await git(input.workspacePath, ["add", "--", ...files]);
   await git(input.workspacePath, ["diff", "--cached", "--check"]);
@@ -393,7 +403,11 @@ async function commitAndPush(input) {
 
   await git(input.workspacePath, ["-c", "user.name=Auto Developer", "-c", "user.email=auto-developer@localhost", "commit", "-m", "fix: apply validated Auto Developer corrections"]);
   const commit = (await git(input.workspacePath, ["rev-parse", "HEAD"])).stdout.trim();
-  await git(input.workspacePath, ["push", "origin", "HEAD:refs/heads/" + branch], 180000);
+  if (remoteBranchExists) {
+    await git(input.workspacePath, ["push", "origin", "HEAD:refs/heads/" + branch], 180000);
+  } else {
+    await git(input.workspacePath, ["push", "-u", "origin", "HEAD:refs/heads/" + branch], 180000);
+  }
   return { status: "pushed", branch, commit, pushedAt: new Date().toISOString(), files: staged };
 }
 

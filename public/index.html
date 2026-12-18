@@ -74,6 +74,110 @@
       <p class="browser-attach-help"><strong>Advanced alternative:</strong> the debugging endpoint below requires Chrome/Edge to start with <code>--remote-debugging-port</code> and a dedicated <code>--user-data-dir</code>. The extension option above works with your normal open browser profile.</p>
     </section>
 
+
+    <section class="panel feature-manager-panel" id="featureManagerPanel">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">FEATURE DEVELOPMENT</div>
+          <h2>Develop from a feature backlog</h2>
+          <p>Describe what the application should do. Auto Developer inspects the project, asks ChatGPT for a plan, generates patches, then validates them locally.</p>
+        </div>
+        <span class="analysis-badge">Feature Manager · v1.8</span>
+      </div>
+      <div class="feature-form-grid">
+        <label>Project mode
+          <select id="featureMode">
+            <option value="existing" selected>Modify an existing GitHub repository</option>
+            <option value="new">Create a new local Git project</option>
+          </select>
+        </label>
+        <div id="featureExistingFields" class="feature-mode-fields">
+          <label>GitHub repository URL
+            <input id="featureRepoUrl" type="url" value="https://github.com/MohamedGH/Auto-Developer" placeholder="https://github.com/owner/repository">
+          </label>
+          <label>Branch
+            <input id="featureRepoBranch" value="main" placeholder="main">
+          </label>
+        </div>
+        <div id="featureNewFields" class="feature-mode-fields" hidden>
+          <label>New project name
+            <input id="featureProjectName" value="my-new-project" placeholder="my-new-project">
+          </label>
+          <label>GitHub remote URL (optional, can be added later)
+            <input id="featureRemoteUrl" type="url" placeholder="https://github.com/owner/empty-repository">
+          </label>
+        </div>
+      </div>
+      <label>Project description
+        <input id="featureProjectDescription" maxlength="1500" placeholder="What is this application for? Main users and goals…">
+      </label>
+      <label>Features to implement — one request per line
+        <textarea id="featureRequests" class="feature-backlog-input" spellcheck="false" aria-label="Feature backlog" placeholder="[high] Add a revision history grouped by chapter.&#10;[medium] Allow statistics to be filtered by date range.&#10;[low] Add a dark mode preference in settings."></textarea>
+      </label>
+      <div class="feature-form-footer">
+        <span>1–15 requests · Prefix a line with [critical], [high], [medium] or [low] to set priority.</span>
+        <button class="primary" id="prepareFeaturesBtn">Analyze project and prepare plan</button>
+      </div>
+      <div class="privacy-note"><strong>Code safety:</strong> source files are cloned into the local <code>workspaces/</code> folder. Sensitive files are excluded from AI context. ChatGPT receives a bounded selection of source files. Review the generated plan and patch before applying. Project-defined validation commands require explicit confirmation.</div>
+      <div id="featureProjectSummary" class="feature-project-summary" hidden></div>
+      <div id="featurePlanArea" class="feature-plan-area" hidden>
+        <div class="section-head compact">
+          <div><div class="eyebrow">AI IMPLEMENTATION PLAN</div><h2>Review the plan</h2><p>Check the architecture, affected files, acceptance criteria and manual steps before implementation.</p></div>
+          <button class="primary" id="buildFeatureQueueBtn" disabled>Generate implementation tasks</button>
+        </div>
+        <div id="featurePlanStatus" class="pipeline-status"></div>
+        <details id="featurePlanResponseDetails" class="feature-plan-response">
+          <summary>Show complete ChatGPT plan</summary>
+          <pre id="featurePlanResponse"></pre>
+        </details>
+        <div id="featureItems" class="feature-items"></div>
+      </div>
+      <div id="featureRemoteArea" class="feature-remote-area" hidden>
+        <strong>Publish this new project on GitHub</strong>
+        <p>Create an empty repository on GitHub first, then attach its URL here. Git Credential Manager or your existing Git credentials will be used; no token is stored by Auto Developer.</p>
+        <div class="feature-remote-row">
+          <input id="featureRemoteUrlAfter" type="url" placeholder="https://github.com/owner/empty-repository">
+          <button class="secondary" id="connectFeatureRemoteBtn">Attach GitHub remote</button>
+        </div>
+        <p id="featureRemoteStatus" class="analysis-state"></p>
+      </div>
+      <div id="featureImplementationArea" class="feature-implementation-area" hidden>
+        <div class="section-head compact">
+          <div><div class="eyebrow">LOCAL FEATURE PATCHES</div><h2>Apply and validate implementation</h2><p>Select completed feature patches. The selected patches are checked and applied together against the analyzed base commit.</p></div>
+          <span class="analysis-badge" id="featurePipelineBadge">Awaiting patches</span>
+        </div>
+        <div id="featurePatchStatus" class="pipeline-status">Generate the implementation tasks, run them in ChatGPT, then select valid patches below.</div>
+        <div id="featurePatchList" class="feature-patch-list"></div>
+        <div class="pipeline-action-row">
+          <button class="primary" id="applyFeaturePatchesBtn" disabled>Apply selected feature patches locally</button>
+          <span id="featurePatchCount" class="analysis-state">0 valid patches selected</span>
+        </div>
+        <div id="featureChangedFiles" class="pipeline-files"></div>
+        <div id="featureValidationArea" class="validation-section" hidden>
+          <div class="section-head compact">
+            <div><div class="eyebrow">VALIDATION</div><h2>Run project checks</h2><p>Review the detected commands. These scripts can execute repository code.</p></div>
+          </div>
+          <div id="featureValidationCommands" class="validation-checks"></div>
+          <button class="secondary" id="runFeatureChecksBtn">I authorize these checks — run all</button>
+          <div id="featureNoChecksArea" class="skip-checks-area" hidden>
+            <p>No supported automated checks were detected. Publishing without tests carries extra risk.</p>
+            <button class="danger" id="skipFeatureChecksBtn">Acknowledge and continue without automated checks</button>
+          </div>
+          <div id="featureValidationResults" class="validation-results"></div>
+        </div>
+        <div id="featurePublishArea" class="publish-section" hidden>
+          <div class="section-head compact">
+            <div><div class="eyebrow">EXPLICIT PUBLICATION</div><h2>Commit and push</h2><p>Only validated patch files will be staged. Existing remote branches must still match the analyzed base commit.</p></div>
+          </div>
+          <label>Type <code id="featurePushPhrase">PUSH TO main</code> to confirm
+            <input id="featurePushConfirmation" autocomplete="off" placeholder="Type the exact confirmation phrase">
+          </label>
+          <button class="primary" id="pushFeatureChangesBtn" disabled>Commit and push feature changes</button>
+          <div id="featurePushResult" class="pipeline-status"></div>
+        </div>
+      </div>
+    </section>
+
     <section class="panel analysis-panel">
       <div class="section-head">
         <div>

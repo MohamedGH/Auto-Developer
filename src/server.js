@@ -5,6 +5,7 @@ const crypto = require("crypto");
 const { AutomationRunner } = require("./automation");
 const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt } = require("./analysis");
 const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
+const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, attachGithubRemote } = require("./features");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -35,6 +36,7 @@ function defaultState() {
     startedAt: null,
     finishedAt: null,
     analysis: null,
+    featureProject: null,
     settings: { ...DEFAULT_SETTINGS }
   };
 }
@@ -118,7 +120,9 @@ function log(event) {
 function publicState() {
   const safeAnalysis = state.analysis ? { ...state.analysis } : null;
   if (safeAnalysis) { delete safeAnalysis.workspacePath; delete safeAnalysis.promptPath; if (safeAnalysis.patchPipeline) delete safeAnalysis.patchPipeline.patchPath; }
-  return { ...state, analysis: safeAnalysis, sessionToken };
+  const safeFeatureProject = state.featureProject ? { ...state.featureProject } : null;
+  if (safeFeatureProject) { delete safeFeatureProject.workspacePath; delete safeFeatureProject.planPrompt; if (safeFeatureProject.pipeline) delete safeFeatureProject.pipeline.patchPath; }
+  return { ...state, analysis: safeAnalysis, featureProject: safeFeatureProject, sessionToken };
 }
 
 function clamp(value, min, max, fallback) {
@@ -154,6 +158,251 @@ app.use(express.static(path.join(__dirname, "..", "public"), {
 }));
 
 app.get("/api/state", (_req, res) => res.json(publicState()));
+
+
+app.post("/api/features/prepare", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the current automation before preparing a feature project." });
+  }
+  const input = req.body || {};
+  let features;
+  try { features = normalizeFeatureRequests(input.features); }
+  catch (error) { return res.status(400).json({ error: error.message }); }
+
+  const mode = input.mode === "new" ? "new" : "existing";
+  state.featureProject = { status: "preparing", mode, features, startedAt: new Date().toISOString() };
+  persist();
+  try {
+    let project;
+    if (mode === "new") {
+      project = await createLocalFeatureProject({
+        name: input.name,
+        description: input.description,
+        workspaceBase: path.join(__dirname, "..", "workspaces")
+      });
+    } else {
+      const prepared = await prepareRepositoryAnalysis({
+        repoUrl: input.repoUrl,
+        branch: input.branch,
+        categories: ["architecture", "tests", "maintainability"],
+        workspaceBase: path.join(__dirname, "..", "workspaces")
+      });
+      project = {
+        id: prepared.id, name: prepared.repository.split("/").pop(), repository: prepared.repository,
+        repoUrl: prepared.repoUrl, branch: prepared.branch, baseCommit: prepared.baseCommit,
+        workspacePath: prepared.workspacePath, mode: "existing"
+      };
+    }
+    const context = collectFeatureContext(project.workspacePath);
+    const planPrompt = buildFeaturePlanPrompt({
+      name: project.name, repository: project.repository, branch: project.branch,
+      description: input.description, features, stack: context.stack,
+      fileCount: context.fileCount, sensitiveFilesCount: context.sensitiveFilesCount,
+      fileList: context.fileList, contextFiles: context.contextFiles
+    });
+    state.featureProject = {
+      ...project, mode: mode === "new" ? "local_new" : "existing",
+      description: String(input.description || "").trim().slice(0, 1500),
+      features,
+      summary: {
+        fileCount: context.fileCount, sensitiveFilesCount: context.sensitiveFilesCount,
+        truncated: context.truncated, stack: context.stack, contextFilesCount: context.contextFiles.length
+      },
+      planPrompt, planResponse: "", planStatus: "queued", status: "plan_queued",
+      pipeline: null, remoteUrl: ""
+    };
+    state.queue = [{
+      id: crypto.randomUUID(), kind: "feature_plan", featureProjectId: project.id,
+      label: "Feature plan: " + project.repository, text: planPrompt,
+      status: "pending", response: "", error: null, attempts: 0, index: 0
+    }];
+    state.currentIndex = 0;
+    state.completed = 0;
+    state.currentPrompt = null;
+    state.lastError = null;
+    state.startedAt = null;
+    state.finishedAt = null;
+    state.status = "idle";
+    persist();
+    log({ type: "feature_project_prepared", repository: project.repository, mode: state.featureProject.mode, features: features.map(item => item.id) });
+    res.json(publicState());
+  } catch (error) {
+    state.featureProject = { ...(state.featureProject || {}), status: "error", error: error.message };
+    persist();
+    log({ type: "feature_project_prepare_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/features/queue", (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the current automation before building the implementation queue." });
+  }
+  const project = state.featureProject;
+  if (!project || project.planStatus !== "ready" || !project.workspacePath || !project.planResponse) {
+    return res.status(409).json({ error: "Complete the feature planning prompt in ChatGPT before generating implementation tasks." });
+  }
+  try {
+    const context = collectFeatureContext(project.workspacePath);
+    const items = project.features.map((feature, index) => ({
+      id: crypto.randomUUID(), kind: "feature", featureId: feature.id,
+      label: "[" + feature.priority.toUpperCase() + "] " + feature.title,
+      text: buildFeatureImplementationPrompt({
+        name: project.name, repository: project.repository, branch: project.branch,
+        baseCommit: project.baseCommit, stack: context.stack, features: [feature],
+        planResponse: project.planResponse, contextFiles: context.contextFiles
+      }),
+      status: "pending", response: "", error: null, attempts: 0, index
+    }));
+    project.features.forEach(feature => { feature.status = "queued"; });
+    project.status = "implementation_queued";
+    project.pipeline = null;
+    state.queue = items;
+    state.currentIndex = 0;
+    state.completed = 0;
+    state.currentPrompt = null;
+    state.lastError = null;
+    state.startedAt = null;
+    state.finishedAt = null;
+    state.status = "idle";
+    persist();
+    log({ type: "feature_implementation_queue_created", repository: project.repository, count: items.length });
+    res.json(publicState());
+  } catch (error) { res.status(400).json({ error: error.message }); }
+});
+
+app.post("/api/features/apply", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the prompt runner before applying feature patches." });
+  }
+  const project = state.featureProject;
+  if (!project || !project.workspacePath || !project.baseCommit) return res.status(409).json({ error: "Prepare a feature project first." });
+  const selectedIds = Array.isArray(req.body && req.body.itemIds) ? req.body.itemIds : [];
+  const patchItems = state.queue.filter(item =>
+    selectedIds.includes(item.id) && item.kind === "feature" && item.status === "completed" &&
+    item.patchStatus === "ready" && typeof item.patch === "string"
+  );
+  if (!patchItems.length) return res.status(400).json({ error: "Select at least one completed feature task with a valid unified patch." });
+  try {
+    const applied = await applyUnifiedPatches({
+      workspacePath: project.workspacePath, patchItems, dataDir: DATA_DIR, baseCommit: project.baseCommit
+    });
+    project.pipeline = {
+      status: "applied", selectedItemIds: patchItems.map(item => item.id),
+      patchPath: applied.patchPath, baseCommit: applied.baseCommit,
+      changedFiles: applied.changedFiles, fileHashes: applied.fileHashes,
+      appliedAt: new Date().toISOString(), availableChecks: detectValidationCommands(project.workspacePath),
+      checkResults: [], testsPassed: null, push: null
+    };
+    project.features.forEach(feature => {
+      if (patchItems.some(item => item.featureId === feature.id)) feature.status = "applied_locally";
+    });
+    project.status = "patch_applied";
+    persist();
+    log({ type: "feature_patches_applied", repository: project.repository, features: patchItems.map(item => item.featureId), files: applied.changedFiles });
+    res.json(publicState());
+  } catch (error) {
+    log({ type: "feature_patch_apply_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/features/checks", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the prompt runner before running project checks." });
+  }
+  const project = state.featureProject;
+  const pipeline = project && project.pipeline;
+  if (!pipeline || !["applied", "checks_failed"].includes(pipeline.status)) {
+    return res.status(409).json({ error: "Apply feature patches before running project checks." });
+  }
+  if (!req.body || req.body.confirm !== true) return res.status(400).json({ error: "Explicit confirmation is required before executing repository-defined test scripts." });
+  const commands = detectValidationCommands(project.workspacePath);
+  if (!commands.some(command => !command.unavailable)) {
+    if (req.body.skipNoChecks === true && req.body.confirmation === "I ACCEPT NO AUTOMATED TESTS") {
+      pipeline.availableChecks = [];
+      pipeline.checkResults = [];
+      pipeline.testsPassed = false;
+      pipeline.testsSkippedConfirmed = true;
+      pipeline.status = "checks_skipped";
+      pipeline.testsFinishedAt = new Date().toISOString();
+      project.status = "checks_skipped";
+      persist();
+      log({ type: "feature_validation_skipped", repository: project.repository });
+      return res.json(publicState());
+    }
+    return res.status(400).json({ error: "No supported automated test command was detected. Explicitly acknowledge this before publishing without automated checks." });
+  }
+  const approvedIds = commands.filter(command => !command.unavailable).map(command => command.id);
+  try {
+    const result = await runValidationCommands({ workspacePath: project.workspacePath, commands, approvedIds });
+    pipeline.approvedCheckIds = approvedIds;
+    pipeline.availableChecks = commands;
+    pipeline.checkResults = result.results;
+    pipeline.testsPassed = result.passed;
+    pipeline.testsFinishedAt = result.finishedAt;
+    pipeline.status = result.passed ? "checks_passed" : "checks_failed";
+    project.status = pipeline.status;
+    persist();
+    log({ type: "feature_validation_finished", repository: project.repository, passed: result.passed, checks: result.results.map(item => ({ id: item.id, status: item.status })) });
+    res.json(publicState());
+  } catch (error) {
+    pipeline.status = "checks_failed";
+    pipeline.testsPassed = false;
+    pipeline.checkError = error.message;
+    project.status = "checks_failed";
+    persist();
+    log({ type: "feature_validation_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/features/connect-remote", async (req, res) => {
+  const project = state.featureProject;
+  if (!project || project.mode !== "local_new" || !project.workspacePath) {
+    return res.status(409).json({ error: "Only a locally created project can receive a new GitHub remote here." });
+  }
+  try {
+    const result = await attachGithubRemote({ workspacePath: project.workspacePath, repoUrl: req.body && req.body.repoUrl });
+    project.remoteUrl = result.repoUrl;
+    persist();
+    log({ type: "feature_github_remote_attached", repository: result.repoUrl });
+    res.json(publicState());
+  } catch (error) { res.status(400).json({ error: error.message }); }
+});
+
+app.post("/api/features/push", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the prompt runner before publishing feature changes." });
+  }
+  const project = state.featureProject;
+  const pipeline = project && project.pipeline;
+  if (!pipeline || !["checks_passed", "checks_skipped"].includes(pipeline.status)) {
+    return res.status(409).json({ error: "Feature changes must pass validation, or receive the explicit no-tests override, before publishing." });
+  }
+  try {
+    const result = await commitAndPush({
+      workspacePath: project.workspacePath, branch: project.branch,
+      baseCommit: pipeline.baseCommit, changedFiles: pipeline.changedFiles,
+      fileHashes: pipeline.fileHashes, testsPassed: pipeline.testsPassed === true,
+      skipChecks: pipeline.status === "checks_skipped",
+      allowInitialPush: project.mode === "local_new",
+      confirmation: String(req.body && req.body.confirmation || "")
+    });
+    pipeline.status = "pushed";
+    pipeline.push = result;
+    project.status = "pushed";
+    persist();
+    log({ type: "feature_changes_pushed", repository: project.repository, branch: result.branch, commit: result.commit, files: result.files });
+    res.json(publicState());
+  } catch (error) {
+    pipeline.pushError = error.message;
+    persist();
+    log({ type: "feature_push_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  }
+});
+
 
 
 
