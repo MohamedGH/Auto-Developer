@@ -164,6 +164,24 @@
             <button class="danger" id="skipFeatureChecksBtn">Acknowledge and continue without automated checks</button>
           </div>
           <div id="featureValidationResults" class="validation-results"></div>
+          <div id="featureRepairLoopSection" class="repair-loop-section" hidden>
+            <div class="repair-loop-heading">
+              <div><strong>Automatic Feature Development repair</strong><p>After a failed validation, send sanitized test output to ChatGPT, apply a guarded patch, then rerun only the previously authorized commands. No commit or push is performed automatically.</p></div>
+            </div>
+            <label class="repair-consent"><input id="featureRepairConsent" type="checkbox"> I authorize sending the failed validation output to the active ChatGPT conversation and applying verified repair patches to this local project.</label>
+            <div class="repair-loop-controls">
+              <label>Maximum repair attempts
+                <select id="featureRepairMax">
+                  <option value="1">1 attempt</option>
+                  <option value="2" selected>2 attempts</option>
+                  <option value="3">3 attempts</option>
+                </select>
+              </label>
+              <button class="primary" id="featureRepairBtn" disabled>Start automatic repair</button>
+            </div>
+            <div id="featureRepairStatus" class="pipeline-status"></div>
+            <div id="featureRepairHistory" class="repair-loop-history"></div>
+          </div>
         </div>
         <div id="featurePublishArea" class="publish-section" hidden>
           <div class="section-head compact">

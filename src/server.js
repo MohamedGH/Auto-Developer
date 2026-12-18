@@ -66,10 +66,25 @@ function loadState() {
         loaded.analysis.patchPipeline.testsPassed = false;
       }
     }
+    const featureRepairLoop = loaded.featureProject && loaded.featureProject.pipeline && loaded.featureProject.pipeline.repairLoop;
+    const featureRepairInterrupted = Boolean(featureRepairLoop && featureRepairLoop.status === "running");
+    if (featureRepairInterrupted) {
+      featureRepairLoop.status = "interrupted";
+      featureRepairLoop.error = "Auto Developer restarted during Feature Development repair. Inspect the workspace and ChatGPT conversation before continuing.";
+      featureRepairLoop.finishedAt = new Date().toISOString();
+      loaded.featureProject.pipeline.status = "checks_failed";
+      loaded.featureProject.pipeline.testsPassed = false;
+      loaded.featureProject.status = "checks_failed";
+    }
     loaded.completed = loaded.queue.filter(item => item.status === "completed").length;
     loaded.currentIndex = Math.max(0, Math.min(Number(loaded.currentIndex) || 0, loaded.queue.length));
 
-    if (["running", "paused", "stopping"].includes(loaded.status)) {
+    if (featureRepairInterrupted) {
+      loaded.status = "error";
+      loaded.currentPrompt = null;
+      loaded.lastError = "Feature Development repair was interrupted by a restart. Review the repair history before retrying.";
+      loaded.finishedAt = new Date().toISOString();
+    } else if (["running", "paused", "stopping"].includes(loaded.status)) {
       if (loaded.completed === loaded.queue.length && loaded.queue.length > 0) {
         loaded.status = "completed";
         loaded.currentPrompt = null;
@@ -289,6 +304,11 @@ app.post("/api/features/apply", async (req, res) => {
     });
     project.pipeline = {
       status: "applied", selectedItemIds: patchItems.map(item => item.id),
+      selectedFeatureIds: patchItems.map(item => item.featureId),
+      selectedFeatureTitles: patchItems.map(item => {
+        const feature = project.features.find(entry => entry.id === item.featureId);
+        return feature ? feature.title : item.label;
+      }),
       patchPath: applied.patchPath, baseCommit: applied.baseCommit,
       changedFiles: applied.changedFiles, fileHashes: applied.fileHashes,
       appliedAt: new Date().toISOString(), availableChecks: detectValidationCommands(project.workspacePath),
@@ -369,6 +389,197 @@ app.post("/api/features/connect-remote", async (req, res) => {
     log({ type: "feature_github_remote_attached", repository: result.repoUrl });
     res.json(publicState());
   } catch (error) { res.status(400).json({ error: error.message }); }
+});
+
+
+
+async function executeFeatureAutomaticRepairLoop(maxIterations) {
+  const project = state.featureProject;
+  const pipeline = project.pipeline;
+  const repairLoop = pipeline.repairLoop;
+  const commands = pipeline.availableChecks || [];
+  const approvedIds = pipeline.approvedCheckIds || [];
+  const startedAt = Date.now();
+
+  try {
+    if (!approvedIds.length || !commands.some(command => approvedIds.includes(command.id))) {
+      throw new Error("No previously authorized feature validation commands are available for automatic repair.");
+    }
+    if (!pipeline.changedFiles || !pipeline.changedFiles.length || !pipeline.fileHashes) {
+      throw new Error("The verified feature patch baseline is missing. Re-apply the feature patches and run validation again.");
+    }
+
+    for (let iteration = 1; iteration <= maxIterations; iteration++) {
+      await runner.checkpoint();
+      repairLoop.currentIteration = iteration;
+      state.currentPrompt = "Feature repair " + iteration + "/" + maxIterations;
+      persist();
+
+      const prompt = buildRepairPrompt({
+        repository: project.repository,
+        branch: project.branch,
+        iteration,
+        maxIterations,
+        changedFiles: pipeline.changedFiles,
+        failedChecks: pipeline.checkResults,
+        scopeSummary: "Feature implementation being repaired: " +
+          (pipeline.selectedFeatureTitles || []).join("; ")
+      });
+      log({
+        type: "feature_automatic_repair_requested",
+        repository: project.repository,
+        iteration,
+        maxIterations,
+        failedChecks: (pipeline.checkResults || []).filter(check => check.status !== "passed").map(check => check.id)
+      });
+
+      const response = await runner.generateRepairResponse(prompt);
+      const record = {
+        iteration,
+        status: "response_received",
+        response: String(response || "").slice(0, 40000),
+        requestedAt: new Date().toISOString()
+      };
+      repairLoop.iterations.push(record);
+      persist();
+      await runner.checkpoint();
+
+      const applied = await applyRepairPatch({
+        workspacePath: project.workspacePath,
+        dataDir: DATA_DIR,
+        baseCommit: pipeline.baseCommit,
+        changedFiles: pipeline.changedFiles,
+        fileHashes: pipeline.fileHashes,
+        response
+      });
+      pipeline.changedFiles = applied.changedFiles;
+      pipeline.fileHashes = applied.fileHashes;
+      record.status = "patch_applied";
+      record.patchFiles = applied.patchFiles;
+      record.changedFiles = applied.changedFiles;
+      record.appliedAt = new Date().toISOString();
+      persist();
+      log({
+        type: "feature_automatic_repair_patch_applied",
+        repository: project.repository,
+        iteration,
+        files: applied.patchFiles
+      });
+      await runner.checkpoint();
+
+      // Re-run only the commands explicitly authorized during the initial Feature Development validation.
+      const result = await runValidationCommands({
+        workspacePath: project.workspacePath,
+        commands,
+        approvedIds
+      });
+      pipeline.checkResults = result.results;
+      pipeline.testsPassed = result.passed;
+      pipeline.testsFinishedAt = result.finishedAt;
+      pipeline.status = result.passed ? "checks_passed" : "checks_failed";
+      project.status = pipeline.status;
+      record.validation = result.results;
+      record.testsPassed = result.passed;
+      record.validatedAt = result.finishedAt;
+      record.status = result.passed ? "tests_passed" : "tests_failed";
+      persist();
+      log({
+        type: "feature_automatic_repair_validation",
+        repository: project.repository,
+        iteration,
+        passed: result.passed,
+        checks: result.results.map(check => ({ id: check.id, status: check.status }))
+      });
+      await runner.checkpoint();
+      if (result.passed) break;
+    }
+
+    repairLoop.status = pipeline.testsPassed === true ? "completed" : "exhausted";
+    repairLoop.summary = pipeline.testsPassed === true
+      ? "All previously authorized Feature Development checks passed after automatic repair."
+      : "The configured Feature Development repair attempts were used. Review the latest test output and repair history.";
+    repairLoop.finishedAt = new Date().toISOString();
+    project.status = pipeline.status;
+    state.status = pipeline.testsPassed === true ? "completed" : "error";
+    state.lastError = pipeline.testsPassed === true ? null : repairLoop.summary;
+    state.currentPrompt = null;
+    state.finishedAt = new Date().toISOString();
+    persist();
+    log({
+      type: "feature_automatic_repair_finished",
+      repository: project.repository,
+      status: repairLoop.status,
+      iterations: repairLoop.iterations.length,
+      durationMs: Date.now() - startedAt
+    });
+  } catch (error) {
+    repairLoop.status = runner && runner.stopRequested ? "stopped" : "error";
+    repairLoop.error = error.message;
+    repairLoop.finishedAt = new Date().toISOString();
+    state.status = runner && runner.stopRequested ? "stopped" : "error";
+    state.lastError = error.message;
+    state.currentPrompt = null;
+    state.finishedAt = new Date().toISOString();
+    if (pipeline.status !== "checks_passed") {
+      pipeline.status = "checks_failed";
+      pipeline.testsPassed = false;
+      project.status = "checks_failed";
+    }
+    persist();
+    log({
+      type: "feature_automatic_repair_error",
+      repository: project.repository,
+      message: error.message,
+      status: repairLoop.status
+    });
+  }
+}
+
+app.post("/api/features/repair-loop", (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+    return res.status(409).json({ error: "Stop the current automation before starting Feature Development repair." });
+  }
+  const project = state.featureProject;
+  const pipeline = project && project.pipeline;
+  if (!pipeline || pipeline.status !== "checks_failed" || pipeline.testsPassed !== false) {
+    return res.status(409).json({ error: "Feature repair is available only after an authorized validation run has failed." });
+  }
+  if (!req.body || req.body.confirm !== true) {
+    return res.status(400).json({ error: "Explicit consent is required before sending Feature Development test output to ChatGPT and applying a repair patch." });
+  }
+  if (!runner || state.browserStatus !== "ready") {
+    return res.status(409).json({ error: "Open ChatGPT, sign in, and select the conversation before starting Feature Development repair." });
+  }
+  const maxIterations = Number(req.body.maxIterations);
+  if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 3) {
+    return res.status(400).json({ error: "Choose between 1 and 3 Feature Development repair attempts." });
+  }
+  if (!Array.isArray(pipeline.approvedCheckIds) || !pipeline.approvedCheckIds.length) {
+    return res.status(409).json({ error: "Run the Feature Development validation first so the repair loop can reuse explicitly approved commands." });
+  }
+
+  pipeline.repairLoop = {
+    status: "running",
+    maxIterations,
+    currentIteration: 0,
+    iterations: [],
+    startedAt: new Date().toISOString()
+  };
+  state.status = "running";
+  state.startedAt = new Date().toISOString();
+  state.finishedAt = null;
+  state.lastError = null;
+  persist();
+  log({
+    type: "feature_automatic_repair_started",
+    repository: project.repository,
+    maxIterations,
+    featureIds: pipeline.selectedFeatureIds || []
+  });
+
+  runnerPromise = executeFeatureAutomaticRepairLoop(maxIterations);
+  runnerPromise.finally(() => { runnerPromise = null; });
+  res.json(publicState());
 });
 
 app.post("/api/features/push", async (req, res) => {

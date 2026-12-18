@@ -890,6 +890,32 @@ function renderFeatureProject(project, queue) {
     (result.output ? '<details><summary>Show output</summary><pre>' + escapeHtml(result.output) + '</pre></details>' : '') +
     '</div>'
   ).join("");
+
+  const repairLoop = pipeline.repairLoop || null;
+  const repairRunning = Boolean(repairLoop && repairLoop.status === "running");
+  const showRepairLoop = pipeline.status === "checks_failed" || Boolean(repairLoop);
+  $("featureRepairLoopSection").hidden = !showRepairLoop;
+  $("featureRepairConsent").disabled = repairRunning || pipeline.testsPassed === true;
+  $("featureRepairMax").disabled = repairRunning || pipeline.testsPassed === true;
+  $("featureRepairBtn").hidden = !showRepairLoop || repairRunning || pipeline.testsPassed === true;
+  $("featureRepairBtn").disabled = !showRepairLoop || repairRunning || pipeline.testsPassed === true ||
+    !$("featureRepairConsent").checked || !(lastState && lastState.browserStatus === "ready") ||
+    Boolean(lastState && ["running", "paused", "stopping"].includes(lastState.status));
+  $("featureRepairStatus").textContent = repairLoop
+    ? (repairLoop.status === "running"
+      ? "ChatGPT is diagnosing the latest Feature Development validation failure. Each patch is checked against the approved workspace before the same tests are rerun."
+      : repairLoop.summary || repairLoop.error || ("Last Feature Development repair status: " + repairLoop.status))
+    : "The latest validation failed. Choose an attempt limit and explicitly authorize sending its output to ChatGPT.";
+  $("featureRepairHistory").innerHTML = repairLoop && Array.isArray(repairLoop.iterations)
+    ? repairLoop.iterations.map(record =>
+      '<details class="repair-attempt"><summary>Attempt ' + escapeHtml(record.iteration) + ' · ' + escapeHtml(record.status) + '</summary>' +
+      (record.patchFiles ? '<p>Patch files: ' + escapeHtml(record.patchFiles.join(", ")) + '</p>' : '') +
+      (record.response ? '<details><summary>ChatGPT response and proposed patch</summary><pre>' + escapeHtml(record.response) + '</pre></details>' : '') +
+      (record.validation ? '<details><summary>Validation result</summary><pre>' + escapeHtml(JSON.stringify(record.validation, null, 2)) + '</pre></details>' : '') +
+      (record.error ? '<p class="task-error">' + escapeHtml(record.error) + '</p>' : '') +
+      '</details>'
+    ).join("")
+    : "";
   const canPublish = pipeline.status === "checks_passed" || pipeline.status === "checks_skipped";
   $("featurePublishArea").hidden = !canPublish && pipeline.status !== "pushed";
   const branch = project.branch || "main";
@@ -1005,4 +1031,31 @@ $("pushFeatureChangesBtn").addEventListener("click", async () => {
     render(result);
     setNotice("Feature changes committed and pushed.", "success");
   } catch (error) { setNotice(error.message, "error"); refreshState(); }
+});
+
+
+$("featureRepairConsent").addEventListener("change", () => {
+  if (lastState && lastState.featureProject) renderFeatureProject(lastState.featureProject, lastState.queue || []);
+});
+$("featureRepairMax").addEventListener("change", () => {
+  if (lastState && lastState.featureProject) renderFeatureProject(lastState.featureProject, lastState.queue || []);
+});
+$("featureRepairBtn").addEventListener("click", async () => {
+  if (!$("featureRepairConsent").checked) return;
+  const maxIterations = Number($("featureRepairMax").value);
+  if (!confirm(
+    "Start up to " + maxIterations + " automatic Feature Development repair attempt(s)?\n\n" +
+    "The latest failed test output will be sanitized and sent to the active ChatGPT conversation. Each returned unified diff will be checked against protected paths, the approved patch files and current file hashes, then applied locally. Auto Developer will rerun only the validation commands you already authorized.\n\n" +
+    "No commit or GitHub push will happen automatically."
+  )) return;
+  $("featureRepairBtn").disabled = true;
+  try {
+    const result = await api("/api/features/repair-loop", { confirm: true, maxIterations });
+    $("featureRepairConsent").checked = false;
+    render(result);
+    setNotice("Feature Development automatic repair started. The dashboard will update after each patch and test run.", "info");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  }
 });

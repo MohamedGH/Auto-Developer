@@ -279,6 +279,7 @@ function buildRepairPrompt(input) {
     "",
     "Files currently changed by the approved patch:",
     (input.changedFiles || []).map(file => "- " + file).join("\n") || "- (not available)",
+    input.scopeSummary ? "Feature scope: " + redactRepairOutput(input.scopeSummary).slice(0, 4000) : "",
     "",
     "Instructions:",
     "- Diagnose the failure using the complete conversation context and the exact output above.",

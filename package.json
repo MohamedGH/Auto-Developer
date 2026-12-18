@@ -1,8 +1,8 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "private": true,
-  "description": "Controlled feature development, repository analysis and ChatGPT-assisted code automation",
+  "description": "Feature backlog development with guarded automatic repair, repository analysis and ChatGPT-assisted code automation",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"
