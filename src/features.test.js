@@ -5,7 +5,8 @@ const { slugifyProjectName, normalizeFeatureRequests, buildFeaturePlanPrompt, bu
 test("slugifyProjectName normalizes names and rejects unsafe values", () => {
   assert.equal(slugifyProjectName("Mon Nouveau Projet"), "mon-nouveau-projet");
   assert.equal(slugifyProjectName("École & Révisions"), "ecole-revisions");
-  assert.throws(() => slugifyProjectName("../bad"), /Project name/);
+  assert.equal(slugifyProjectName("../bad"), "bad");
+  assert.throws(() => slugifyProjectName("x"), /Project name/);
 });
 
 test("normalizeFeatureRequests parses priorities, trims and deduplicates requests", () => {

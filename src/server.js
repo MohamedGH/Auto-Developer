@@ -380,6 +380,9 @@ app.post("/api/features/push", async (req, res) => {
   if (!pipeline || !["checks_passed", "checks_skipped"].includes(pipeline.status)) {
     return res.status(409).json({ error: "Feature changes must pass validation, or receive the explicit no-tests override, before publishing." });
   }
+  if (project.mode === "local_new" && !project.remoteUrl) {
+    return res.status(409).json({ error: "Attach an empty GitHub repository as origin before publishing this new local project." });
+  }
   try {
     const result = await commitAndPush({
       workspacePath: project.workspacePath, branch: project.branch,
@@ -1208,7 +1211,16 @@ app.get("/api/report", (_req, res) => {
       try { return JSON.parse(line); } catch { return null; }
     }).filter(Boolean)
     : [];
-  const reportState = { ...state, analysis: state.analysis ? { ...state.analysis } : null };
+  const reportState = {
+    ...state,
+    analysis: state.analysis ? { ...state.analysis } : null,
+    featureProject: state.featureProject ? { ...state.featureProject } : null
+  };
+  if (reportState.featureProject) {
+    delete reportState.featureProject.workspacePath;
+    delete reportState.featureProject.planPrompt;
+    if (reportState.featureProject.pipeline) delete reportState.featureProject.pipeline.patchPath;
+  }
   if (reportState.analysis) {
     delete reportState.analysis.workspacePath;
     delete reportState.analysis.promptPath;

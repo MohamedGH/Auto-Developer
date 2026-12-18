@@ -897,7 +897,11 @@ function renderFeatureProject(project, queue) {
   $("featurePushPhrase").textContent = phrase;
   $("featurePushConfirmation").placeholder = phrase;
   $("pushFeatureChangesBtn").disabled = !canPublish || $("featurePushConfirmation").value !== phrase ||
+    (localNew && !project.remoteUrl) ||
     Boolean(lastState && ["running", "paused", "stopping"].includes(lastState.status));
+  if (localNew && !project.remoteUrl && canPublish) {
+    $("featurePushResult").textContent = "Attach an empty GitHub repository above before publishing.";
+  }
   if (pipeline.status === "pushed" && pipeline.push) {
     $("featurePushResult").textContent = "Commit " + pipeline.push.commit + " pushed to " + pipeline.push.branch + ".";
     $("pushFeatureChangesBtn").disabled = true;
