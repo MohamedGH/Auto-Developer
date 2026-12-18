@@ -55,6 +55,16 @@ function collectFeatureRepairBlockers(input = {}) {
         "Aucune commande de validation précédemment autorisée n'est enregistrée.",
         "Relancez les vérifications Feature Development et confirmez leur exécution."
       ));
+    } else {
+      const availableIds = new Set((pipeline.availableChecks || []).map(command => command.id));
+      if (!pipeline.approvedCheckIds.some(id => availableIds.has(id))) {
+        blockers.push(diagnostic(
+          "APPROVED_CHECKS_NOT_AVAILABLE",
+          "preflight",
+          "Les commandes autorisées ne correspondent plus aux commandes de validation détectées dans le projet.",
+          "Relancez la détection et l'exécution des vérifications Feature Development avant de réparer."
+        ));
+      }
     }
     const changedFiles = Array.isArray(pipeline.changedFiles) ? pipeline.changedFiles : [];
     const fileHashes = pipeline.fileHashes && typeof pipeline.fileHashes === "object" ? pipeline.fileHashes : null;
@@ -167,7 +177,7 @@ function explainFeatureRepairFailure(stage, error) {
         "Consultez les fichiers cités dans le message technique. Faites corriger le patch pour qu'il ne modifie que le code applicatif autorisé."
       );
     }
-    if (/head no longer|workspace changed|changed outside|file changed after|hash|baseline|integrity/.test(lower)) {
+    if (/head no longer|workspace changed|workspace.*change|changed outside|file changed after|hash|baseline|integrity/.test(lower)) {
       return diagnostic(
         "WORKSPACE_INTEGRITY_CHANGED",
         stage,

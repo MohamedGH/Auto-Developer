@@ -6,6 +6,7 @@ const { AutomationRunner } = require("./automation");
 const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt } = require("./analysis");
 const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
 const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, attachGithubRemote } = require("./features");
+const { collectFeatureRepairBlockers, explainFeatureRepairFailure, summarizeFeatureValidation } = require("./feature-repair-diagnostics");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -417,6 +418,101 @@ app.post("/api/features/connect-remote", async (req, res) => {
 
 
 
+function featureRepairBrowserReady() {
+  if (!runner || state.browserStatus !== "ready" || runner.browserReady === false) return false;
+  try {
+    if (runner.page && typeof runner.page.isClosed === "function" && runner.page.isClosed()) return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+function appendFeatureRepairEvent(repairLoop, record, detail) {
+  const event = {
+    at: new Date().toISOString(),
+    stage: detail.stage || "unknown",
+    status: detail.status || "info",
+    severity: detail.severity || "info",
+    code: detail.code || "FEATURE_REPAIR_STAGE",
+    message: detail.message || "",
+    action: detail.action || ""
+  };
+  if (record) {
+    if (!Array.isArray(record.events)) record.events = [];
+    record.events.push(event);
+    record.stage = event.stage;
+    record.lastMessage = event.message;
+    if (event.severity === "error") {
+      record.failureCode = event.code;
+      record.error = event.message;
+      record.nextAction = event.action;
+    }
+  }
+  if (!Array.isArray(repairLoop.diagnostics)) repairLoop.diagnostics = [];
+  repairLoop.diagnostics.push({ ...event, iteration: record ? record.iteration : null });
+  if (repairLoop.diagnostics.length > 100) repairLoop.diagnostics.splice(0, repairLoop.diagnostics.length - 100);
+  log({
+    type: event.severity === "error" ? "feature_automatic_repair_error" : "feature_automatic_repair_stage",
+    repository: state.featureProject && state.featureProject.repository,
+    iteration: record ? record.iteration : null,
+    stage: event.stage,
+    code: event.code,
+    status: event.status,
+    message: event.message,
+    action: event.action
+  });
+  persist();
+  return event;
+}
+
+function recordFeatureRepairBlockers(project, pipeline, blockers) {
+  if (!pipeline) return;
+  const previous = pipeline.repairLoop || { iterations: [], previousRuns: [], diagnostics: [] };
+  const at = new Date().toISOString();
+  previous.lastBlockers = blockers;
+  previous.preflightHistory = Array.isArray(previous.preflightHistory) ? previous.preflightHistory : [];
+  previous.preflightHistory.push({ at, blockers });
+  if (previous.preflightHistory.length > 30) previous.preflightHistory.splice(0, previous.preflightHistory.length - 30);
+  if (!previous.status || !["running", "stopping"].includes(previous.status)) {
+    previous.status = "blocked";
+    previous.summary = blockers.map(item => item.message).join(" ");
+    previous.nextAction = blockers.map(item => item.action).join(" ");
+    previous.blockedAt = at;
+  }
+  pipeline.repairLoop = previous;
+  const message = blockers.map(item => item.message).join(" ");
+  log({
+    type: "feature_automatic_repair_blocked",
+    repository: project && project.repository,
+    stage: "preflight",
+    code: blockers[0] && blockers[0].code,
+    message,
+    action: blockers.map(item => item.action).join(" "),
+    blockers
+  });
+  persist();
+}
+
+function archiveFeatureRepairRun(previous) {
+  const runs = Array.isArray(previous && previous.previousRuns) ? previous.previousRuns.slice() : [];
+  if (previous && (previous.startedAt || previous.blockedAt || (previous.iterations || []).length || (previous.preflightHistory || []).length)) {
+    runs.push({
+      status: previous.status,
+      startedAt: previous.startedAt || null,
+      finishedAt: previous.finishedAt || previous.blockedAt || null,
+      summary: previous.summary || null,
+      error: previous.error || null,
+      nextAction: previous.nextAction || null,
+      lastBlockers: previous.lastBlockers || previous.blockers || [],
+      preflightHistory: previous.preflightHistory || [],
+      diagnostics: previous.diagnostics || [],
+      iterations: previous.iterations || []
+    });
+  }
+  return runs.slice(-5);
+}
+
 async function executeFeatureAutomaticRepairLoop(maxIterations) {
   const project = state.featureProject;
   const pipeline = project.pipeline;
@@ -424,21 +520,49 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
   const commands = pipeline.availableChecks || [];
   const approvedIds = pipeline.approvedCheckIds || [];
   const startedAt = Date.now();
+  let activeRecord = null;
+  let currentStage = "preflight";
 
   try {
-    if (!approvedIds.length || !commands.some(command => approvedIds.includes(command.id))) {
-      throw new Error("No previously authorized feature validation commands are available for automatic repair.");
-    }
-    if (!pipeline.changedFiles || !pipeline.changedFiles.length || !pipeline.fileHashes) {
-      throw new Error("The verified feature patch baseline is missing. Re-apply the feature patches and run validation again.");
+    const blockers = collectFeatureRepairBlockers({
+      automationBusy: false,
+      projectAvailable: true,
+      pipeline,
+      confirm: true,
+      browserReady: featureRepairBrowserReady(),
+      maxIterations,
+      workspaceExists: Boolean(project.workspacePath && fs.existsSync(project.workspacePath))
+    });
+    if (blockers.length) {
+      blockers.forEach(item => appendFeatureRepairEvent(repairLoop, null, item));
+      const error = new Error(blockers.map(item => item.message).join(" "));
+      error.code = blockers[0].code;
+      throw error;
     }
 
     for (let iteration = 1; iteration <= maxIterations; iteration++) {
-      await runner.checkpoint();
+      activeRecord = {
+        iteration,
+        status: "running",
+        stage: "starting",
+        startedAt: new Date().toISOString(),
+        events: []
+      };
       repairLoop.currentIteration = iteration;
+      repairLoop.iterations.push(activeRecord);
       state.currentPrompt = "Feature repair " + iteration + "/" + maxIterations;
-      persist();
+      appendFeatureRepairEvent(repairLoop, activeRecord, {
+        code: "REPAIR_ATTEMPT_STARTED",
+        stage: "preparation",
+        status: "started",
+        message: "Préparation de la tentative " + iteration + "/" + maxIterations + ". Les contrôles autorisés et l'intégrité de l'espace de travail sont vérifiés.",
+        action: "Aucune action requise pendant cette étape."
+      });
 
+      currentStage = "checkpoint";
+      await runner.checkpoint();
+
+      currentStage = "prompt_preparation";
       const prompt = buildRepairPrompt({
         repository: project.repository,
         branch: project.branch,
@@ -449,6 +573,13 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
         scopeSummary: "Feature implementation being repaired: " +
           (pipeline.selectedFeatureTitles || []).join("; ")
       });
+      appendFeatureRepairEvent(repairLoop, activeRecord, {
+        code: "REPAIR_PROMPT_PREPARED",
+        stage: "prompt_preparation",
+        status: "completed",
+        message: "Le diagnostic ChatGPT a été préparé avec les échecs de validation, les fichiers approuvés et le périmètre des fonctionnalités.",
+        action: "Les sorties de tests sont limitées et expurgées des secrets courants avant leur envoi."
+      });
       log({
         type: "feature_automatic_repair_requested",
         repository: project.repository,
@@ -457,17 +588,34 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
         failedChecks: (pipeline.checkResults || []).filter(check => check.status !== "passed").map(check => check.id)
       });
 
+      currentStage = "chatgpt_request";
+      appendFeatureRepairEvent(repairLoop, activeRecord, {
+        code: "CHATGPT_REQUEST_SENT",
+        stage: currentStage,
+        status: "started",
+        message: "Envoi du diagnostic à la conversation ChatGPT active et attente d'une réponse terminée.",
+        action: "Ne fermez pas l'onglet ChatGPT pendant cette étape."
+      });
       const response = await runner.generateRepairResponse(prompt);
-      const record = {
-        iteration,
-        status: "response_received",
-        response: String(response || "").slice(0, 40000),
-        requestedAt: new Date().toISOString()
-      };
-      repairLoop.iterations.push(record);
-      persist();
+      activeRecord.response = String(response || "").slice(0, 40000);
+      activeRecord.responseReceivedAt = new Date().toISOString();
+      appendFeatureRepairEvent(repairLoop, activeRecord, {
+        code: "CHATGPT_RESPONSE_RECEIVED",
+        stage: currentStage,
+        status: "completed",
+        message: "Une réponse ChatGPT a été reçue (" + String(response || "").length + " caractères). Le format du patch va maintenant être contrôlé.",
+        action: "La réponse complète reste consultable dans l'historique de la tentative."
+      });
       await runner.checkpoint();
 
+      currentStage = "patch_validation";
+      appendFeatureRepairEvent(repairLoop, activeRecord, {
+        code: "REPAIR_PATCH_VALIDATION_STARTED",
+        stage: currentStage,
+        status: "started",
+        message: "Contrôle du diff : format Git, chemins autorisés, fichiers protégés, commit de base, empreintes SHA-256 et état du workspace.",
+        action: "Un patch refusé ne sera pas appliqué."
+      });
       const applied = await applyRepairPatch({
         workspacePath: project.workspacePath,
         dataDir: DATA_DIR,
@@ -478,11 +626,16 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
       });
       pipeline.changedFiles = applied.changedFiles;
       pipeline.fileHashes = applied.fileHashes;
-      record.status = "patch_applied";
-      record.patchFiles = applied.patchFiles;
-      record.changedFiles = applied.changedFiles;
-      record.appliedAt = new Date().toISOString();
-      persist();
+      activeRecord.patchFiles = applied.patchFiles;
+      activeRecord.changedFiles = applied.changedFiles;
+      activeRecord.appliedAt = new Date().toISOString();
+      appendFeatureRepairEvent(repairLoop, activeRecord, {
+        code: "REPAIR_PATCH_APPLIED",
+        stage: "patch_application",
+        status: "completed",
+        message: "Le patch a passé tous les contrôles et a été appliqué localement. Fichiers modifiés : " + applied.patchFiles.join(", ") + ".",
+        action: "Les commandes de validation déjà autorisées vont être relancées."
+      });
       log({
         type: "feature_automatic_repair_patch_applied",
         repository: project.repository,
@@ -491,7 +644,14 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
       });
       await runner.checkpoint();
 
-      // Re-run only the commands explicitly authorized during the initial Feature Development validation.
+      currentStage = "test_validation";
+      appendFeatureRepairEvent(repairLoop, activeRecord, {
+        code: "REPAIR_VALIDATION_STARTED",
+        stage: currentStage,
+        status: "started",
+        message: "Relance des commandes de validation explicitement autorisées lors du contrôle initial.",
+        action: "Aucune nouvelle commande ajoutée par le patch ne sera exécutée."
+      });
       const result = await runValidationCommands({
         workspacePath: project.workspacePath,
         commands,
@@ -502,10 +662,32 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
       pipeline.testsFinishedAt = result.finishedAt;
       pipeline.status = result.passed ? "checks_passed" : "checks_failed";
       project.status = pipeline.status;
-      record.validation = result.results;
-      record.testsPassed = result.passed;
-      record.validatedAt = result.finishedAt;
-      record.status = result.passed ? "tests_passed" : "tests_failed";
+      activeRecord.validation = result.results;
+      activeRecord.testsPassed = result.passed;
+      activeRecord.validatedAt = result.finishedAt;
+      activeRecord.status = result.passed ? "tests_passed" : "tests_failed";
+      activeRecord.finishedAt = result.finishedAt;
+
+      const validationDiagnostic = summarizeFeatureValidation(result.results);
+      if (result.passed) {
+        appendFeatureRepairEvent(repairLoop, activeRecord, {
+          code: "REPAIR_VALIDATION_PASSED",
+          stage: currentStage,
+          status: "completed",
+          severity: "success",
+          message: "Toutes les commandes de validation ont réussi après l'application du patch.",
+          action: "Vous pouvez examiner les fichiers modifiés puis procéder à la publication manuelle."
+        });
+      } else {
+        appendFeatureRepairEvent(repairLoop, activeRecord, validationDiagnostic || {
+          code: "REVALIDATION_FAILED",
+          stage: currentStage,
+          status: "failed",
+          severity: "warning",
+          message: "Une ou plusieurs commandes de validation échouent encore après réparation.",
+          action: "Ouvrez les sorties de validation pour identifier les erreurs restantes."
+        });
+      }
       persist();
       log({
         type: "feature_automatic_repair_validation",
@@ -519,9 +701,17 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
     }
 
     repairLoop.status = pipeline.testsPassed === true ? "completed" : "exhausted";
-    repairLoop.summary = pipeline.testsPassed === true
-      ? "All previously authorized Feature Development checks passed after automatic repair."
-      : "The configured Feature Development repair attempts were used. Review the latest test output and repair history.";
+    if (pipeline.testsPassed === true) {
+      repairLoop.summary = "La réparation automatique a réussi : toutes les commandes de validation autorisées passent.";
+      repairLoop.nextAction = "Examinez le diff, puis utilisez l'action séparée Commit and push pour publier.";
+    } else {
+      const validationDiagnostic = summarizeFeatureValidation(pipeline.checkResults);
+      repairLoop.summary = "Les " + repairLoop.iterations.length + " tentative(s) configurée(s) ont été utilisées, mais certaines vérifications échouent encore. " +
+        (validationDiagnostic ? validationDiagnostic.message : "Consultez les sorties de validation.");
+      repairLoop.nextAction = validationDiagnostic
+        ? validationDiagnostic.action
+        : "Ouvrez les résultats de validation et corrigez manuellement les erreurs restantes.";
+    }
     repairLoop.finishedAt = new Date().toISOString();
     project.status = pipeline.status;
     state.status = pipeline.testsPassed === true ? "completed" : "error";
@@ -534,14 +724,30 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
       repository: project.repository,
       status: repairLoop.status,
       iterations: repairLoop.iterations.length,
+      message: repairLoop.summary,
+      action: repairLoop.nextAction,
       durationMs: Date.now() - startedAt
     });
   } catch (error) {
-    repairLoop.status = runner && runner.stopRequested ? "stopped" : "error";
-    repairLoop.error = error.message;
+    const stopped = Boolean(runner && runner.stopRequested);
+    const diagnosis = stopped
+      ? explainFeatureRepairFailure("checkpoint", new Error("Automation stopped by user"))
+      : explainFeatureRepairFailure(currentStage, error);
+    if (activeRecord) {
+      activeRecord.status = stopped ? "stopped" : "error";
+      activeRecord.finishedAt = new Date().toISOString();
+      appendFeatureRepairEvent(repairLoop, activeRecord, diagnosis);
+    } else {
+      appendFeatureRepairEvent(repairLoop, null, diagnosis);
+    }
+    repairLoop.status = stopped ? "stopped" : "error";
+    repairLoop.error = diagnosis.message;
+    repairLoop.summary = diagnosis.message;
+    repairLoop.nextAction = diagnosis.action;
+    repairLoop.failureCode = diagnosis.code;
     repairLoop.finishedAt = new Date().toISOString();
-    state.status = runner && runner.stopRequested ? "stopped" : "error";
-    state.lastError = error.message;
+    state.status = stopped ? "stopped" : "error";
+    state.lastError = diagnosis.message;
     state.currentPrompt = null;
     state.finishedAt = new Date().toISOString();
     if (pipeline.status !== "checks_passed") {
@@ -551,42 +757,47 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
     }
     persist();
     log({
-      type: "feature_automatic_repair_error",
+      type: stopped ? "feature_automatic_repair_stopped" : "feature_automatic_repair_error",
       repository: project.repository,
-      message: error.message,
+      stage: currentStage,
+      code: diagnosis.code,
+      message: diagnosis.message,
+      action: diagnosis.action,
       status: repairLoop.status
     });
   }
 }
 
 app.post("/api/features/repair-loop", (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
-    return res.status(409).json({ error: "Stop the current automation before starting Feature Development repair." });
-  }
   const project = state.featureProject;
   const pipeline = project && project.pipeline;
-  if (!pipeline || pipeline.status !== "checks_failed" || pipeline.testsPassed !== false) {
-    return res.status(409).json({ error: "Feature repair is available only after an authorized validation run has failed." });
-  }
-  if (!req.body || req.body.confirm !== true) {
-    return res.status(400).json({ error: "Explicit consent is required before sending Feature Development test output to ChatGPT and applying a repair patch." });
-  }
-  if (!runner || state.browserStatus !== "ready") {
-    return res.status(409).json({ error: "Open ChatGPT, sign in, and select the conversation before starting Feature Development repair." });
-  }
-  const maxIterations = Number(req.body.maxIterations);
-  if (!Number.isInteger(maxIterations) || maxIterations < 1 || maxIterations > 3) {
-    return res.status(400).json({ error: "Choose between 1 and 3 Feature Development repair attempts." });
-  }
-  if (!Array.isArray(pipeline.approvedCheckIds) || !pipeline.approvedCheckIds.length) {
-    return res.status(409).json({ error: "Run the Feature Development validation first so the repair loop can reuse explicitly approved commands." });
+  const maxIterations = Number(req.body && req.body.maxIterations);
+  const blockers = collectFeatureRepairBlockers({
+    automationBusy: ["running", "paused", "stopping"].includes(state.status) || Boolean(runnerPromise),
+    projectAvailable: Boolean(project),
+    pipeline,
+    confirm: Boolean(req.body && req.body.confirm === true),
+    browserReady: featureRepairBrowserReady(),
+    maxIterations,
+    workspaceExists: Boolean(project && project.workspacePath && fs.existsSync(project.workspacePath))
+  });
+
+  if (blockers.length) {
+    recordFeatureRepairBlockers(project, pipeline, blockers);
+    const message = blockers.map(item => item.message).join(" ");
+    const badRequest = blockers.some(item => ["CONSENT_REQUIRED", "INVALID_ATTEMPT_LIMIT"].includes(item.code));
+    return res.status(badRequest ? 400 : 409).json({ error: message, diagnostics: blockers });
   }
 
+  const previous = pipeline.repairLoop || {};
   pipeline.repairLoop = {
     status: "running",
     maxIterations,
     currentIteration: 0,
     iterations: [],
+    previousRuns: archiveFeatureRepairRun(previous),
+    diagnostics: [],
+    preflightHistory: previous.preflightHistory || [],
     startedAt: new Date().toISOString()
   };
   state.status = "running";
@@ -598,7 +809,10 @@ app.post("/api/features/repair-loop", (req, res) => {
     type: "feature_automatic_repair_started",
     repository: project.repository,
     maxIterations,
-    featureIds: pipeline.selectedFeatureIds || []
+    featureIds: pipeline.selectedFeatureIds || [],
+    stage: "preflight",
+    message: "Toutes les conditions préalables sont réunies. La réparation automatique démarre.",
+    action: "Suivez les diagnostics étape par étape dans le tableau de bord."
   });
 
   runnerPromise = executeFeatureAutomaticRepairLoop(maxIterations);

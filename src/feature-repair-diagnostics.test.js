@@ -19,6 +19,7 @@ function validInput(overrides = {}) {
       testsPassed: false,
       checkResults: [{ id: "npm:test", label: "npm test", status: "failed", exitCode: 1, output: "Assertion failed" }],
       approvedCheckIds: ["npm:test"],
+      availableChecks: [{ id: "npm:test", label: "npm test" }],
       changedFiles: ["src/app.js"],
       fileHashes: { "src/app.js": "sha256-value" }
     },
@@ -64,6 +65,7 @@ test("rejects a workspace whose approved file hashes are incomplete", () => {
       testsPassed: false,
       checkResults: [{ id: "test", status: "failed" }],
       approvedCheckIds: ["test"],
+      availableChecks: [{ id: "test", label: "test" }],
       changedFiles: ["src/a.js", "src/b.js"],
       fileHashes: { "src/a.js": "sha256" }
     }
@@ -95,4 +97,19 @@ test("summarizes failed and timed-out validation commands", () => {
   assert.match(result.message, /npm test \(code 1\)/);
   assert.match(result.message, /npm run build \(délai dépassé\)/);
   assert.equal(result.failedChecks.length, 2);
+});
+
+test("detects approved validation IDs that are no longer available", () => {
+  const blockers = collectFeatureRepairBlockers(validInput({
+    pipeline: {
+      status: "checks_failed",
+      testsPassed: false,
+      checkResults: [{ id: "npm:test", status: "failed" }],
+      approvedCheckIds: ["npm:test"],
+      availableChecks: [{ id: "npm:lint", label: "npm run lint" }],
+      changedFiles: ["src/app.js"],
+      fileHashes: { "src/app.js": "sha256-value" }
+    }
+  }));
+  assert.ok(blockers.some(item => item.code === "APPROVED_CHECKS_NOT_AVAILABLE"));
 });
