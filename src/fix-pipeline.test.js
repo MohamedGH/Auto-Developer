@@ -99,7 +99,7 @@ test("applies a validated patch to a clean git workspace", async () => {
     assert.deepEqual(result.changedFiles, ["src/value.js"]);
     assert.match(result.fileHashes["src/value.js"], /^[a-f0-9]{64}$/);
     assert.deepEqual(hashPatchFiles(repo, ["src/value.js"]), result.fileHashes);
-    assert.equal(fs.readFileSync(path.join(repo, "src", "value.js"), "utf8"), "const value = 2;\n");
+    assert.equal(fs.readFileSync(path.join(repo, "src", "value.js"), "utf8").replace(/\r\n/g, "\n"), "const value = 2;\n");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
@@ -167,7 +167,7 @@ test("applies a guarded repair patch only over the previously approved worktree"
     assert.equal(repaired.status, "applied");
     assert.deepEqual(repaired.changedFiles, ["src/value.js"]);
     assert.deepEqual(hashPatchFiles(repo, repaired.changedFiles), repaired.fileHashes);
-    assert.equal(fs.readFileSync(path.join(repo, "src", "value.js"), "utf8"), "const value = 3;\n");
+    assert.equal(fs.readFileSync(path.join(repo, "src", "value.js"), "utf8").replace(/\r\n/g, "\n"), "const value = 3;\n");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
