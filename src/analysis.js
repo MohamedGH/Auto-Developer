@@ -6,11 +6,11 @@ const { promisify } = require("util");
 const execFileAsync = promisify(execFile);
 
 const CATEGORIES = ["bugs", "security", "performance", "ux", "accessibility", "architecture", "reliability", "tests", "maintainability"];
-const EXTENSIONS = new Set([".js",".jsx",".ts",".tsx",".mjs",".cjs",".vue",".svelte",".py",".php",".java",".kt",".go",".rs",".cs",".cpp",".c",".h",".sql",".html",".css",".scss",".json",".yml",".yaml",".toml",".md",".sh",".ps1",".rb",".swift",".dart",".graphql"]);
+const EXTENSIONS = new Set([".js",".jsx",".ts",".tsx",".mjs",".cjs",".vue",".svelte",".py",".php",".java",".kt",".go",".rs",".cs",".cpp",".c",".h",".sql",".html",".css",".scss",".json",".yml",".yaml",".toml",".md",".sh",".ps1",".rb",".swift",".dart",".graphql",".xml",".gradle",".hcl",".tf",".ini",".conf",".properties",".config",".dockerignore"]);
 const SKIP_DIRS = new Set([".git","node_modules","vendor","dist","build",".next",".nuxt","coverage","target","out",".venv","venv","__pycache__",".idea","browser-profile","workspaces","playwright-report"]);
 const SENSITIVE_FILE = /(^|[/\\])(?:\.env(?:\..*)?|\.npmrc|\.pypirc|credentials?(?:\.json)?|secrets?(?:\.[^/\\]+)?|id_rsa|id_ed25519|.*\.(?:pem|key|p12|pfx|keystore))$/i;
-const SECRET_LITERAL = /\b(?:AIza[0-9A-Za-z_-]{25,}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[baprs]-[A-Za-z0-9-]{15,})\b/;
-const SECRET_ASSIGNMENT = /\b(?:api[_-]?key|client[_-]?secret|secret|password|passwd|access[_-]?token|auth[_-]?token|private[_-]?key)\b\s*[:=]\s*(['"])([^'"]{8,})\1/i;
+const SECRET_LITERAL = /\b(?:AIza[0-9A-Za-z_-]{25,}|sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|AKIA[A-Z0-9]{16}|xox[baprs]-[A-Za-z0-9-]{15,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/;
+const SECRET_ASSIGNMENT = /\b(?:api[_-]?key|client[_-]?secret|secret(?:[_-]?key)?|password|passwd|access[_-]?(?:token|key)|auth[_-]?(?:token|key)|refresh[_-]?token|private[_-]?key|jwt[_-]?secret|encryption[_-]?key|signing[_-]?key|aws_secret_access_key|authorization|token)\b\s*[:=]\s*(['"])([^'"]{6,})\1/i;
 const PLACEHOLDER = /^(?:your[_ -].*|replace[_ -].*|changeme|change[_ -]?me|example|dummy|placeholder|process\.env\..*|\$\{.*\}|<.*>)$/i;
 
 function normalizeGithubRepoUrl(input) {
@@ -52,43 +52,300 @@ function isSafeRelativePath(root, relativePath) {
 }
 
 function redactLine(line) {
-  if (SECRET_LITERAL.test(line) || SECRET_ASSIGNMENT.test(line)) return "[REDACTED: possible credential literal detected]";
+  const credential = String(line || "").match(SECRET_ASSIGNMENT);
+  if (SECRET_LITERAL.test(line) || (credential && !isPlaceholderCredential(credential[2]))) {
+    return "[REDACTED: possible credential literal detected]";
+  }
   return line;
 }
 
+function makeHeuristicFinding(file, lineNumber, line, rule) {
+  return {
+    category: rule.category,
+    severity: rule.severity,
+    title: rule.title,
+    file,
+    line: lineNumber,
+    evidence: redactLine(String(line || "").trim().slice(0, 240)),
+    note: rule.detail,
+    confidence: rule.confidence || "medium",
+    source: "static-heuristic",
+    verification: "needs_review"
+  };
+}
+
+function isCommentOnlyLine(file, line) {
+  const text = String(line || "").trim();
+  if (!text) return true;
+  const extension = path.extname(file).toLowerCase();
+  if ([".py", ".rb", ".sh", ".ps1", ".yml", ".yaml", ".toml"].includes(extension) && text.startsWith("#")) return true;
+  if (extension === ".sql" && text.startsWith("--")) return true;
+  if ([".html", ".vue", ".svelte"].includes(extension) && text.startsWith("<!--")) return true;
+  if ([".css", ".scss"].includes(extension) && (text.startsWith("/*") || text.startsWith("*"))) return true;
+  if (text.startsWith("//") || text.startsWith("/*") || text.startsWith("*/") || text.startsWith("* ")) return true;
+  return false;
+}
+
+function isPlaceholderCredential(value) {
+  const normalized = String(value || "").trim();
+  return PLACEHOLDER.test(normalized) ||
+    /^(?:test|demo|sample|fake|not[-_ ]?a[-_ ]?secret|redacted|xxx+|123456|password)$/i.test(normalized) ||
+    normalized.includes("$" + "{");
+}
+
 function classifyHeuristics(file, lineNumber, line) {
-  const rules = [
-    { test: text => SECRET_LITERAL.test(text) || (() => { const match = text.match(SECRET_ASSIGNMENT); return Boolean(match && !PLACEHOLDER.test(match[2].trim())); })(), category: "security", severity: "high", title: "Possible hard-coded credential", detail: "A credential-like literal was detected. Its value is not copied into the report." },
-    { test: text => /\beval\s*\(/i.test(text), category: "security", severity: "medium", title: "Dynamic code evaluation", detail: "Review whether untrusted input can reach dynamic code evaluation." },
-    { test: text => /\.innerHTML\s*=/i.test(text), category: "security", severity: "medium", title: "HTML injection sink", detail: "Check that untrusted content is sanitized before being assigned to innerHTML." },
-    { test: text => /\bchild_process\b|\bexecSync?\s*\(/i.test(text), category: "security", severity: "medium", title: "Shell or process execution", detail: "Review command construction and prevent untrusted input from altering executed commands." },
-    { test: text => /\brejectUnauthorized\s*:\s*false\b|\bverify\s*=\s*False\b/i.test(text), category: "security", severity: "high", title: "TLS certificate verification disabled", detail: "Disabling certificate verification can expose connections to interception." },
-    { test: text => /\byaml\.load\s*\(/i.test(text) && !/SafeLoader|safe_load/i.test(text), category: "security", severity: "medium", title: "Potential unsafe YAML deserialization", detail: "Check whether untrusted YAML can invoke unsafe object constructors." },
-    { test: text => /\bpickle\.loads?\s*\(/i.test(text), category: "security", severity: "high", title: "Python pickle deserialization", detail: "Never deserialize pickle data from an untrusted source." },
-    { test: text => /\bunserialize\s*\(/i.test(text), category: "security", severity: "medium", title: "PHP object deserialization", detail: "Review input trust and whether allowed classes are restricted." },
-    { test: text => /\bTODO\b|\bFIXME\b|\bXXX\b/i.test(text), category: "maintainability", severity: "low", title: "Unresolved code marker", detail: "Review whether this note describes unfinished or risky behavior." }
+  const text = String(line || "");
+  const findings = [];
+  const add = rule => findings.push(makeHeuristicFinding(file, lineNumber, text, rule));
+  const commentOnly = isCommentOnlyLine(file, text);
+
+  if (/\bTODO\b|\bFIXME\b|\bXXX\b/i.test(text)) {
+    add({ category: "maintainability", severity: "low", confidence: "high", title: "Unresolved code marker", detail: "Review whether this note describes unfinished behavior, a known defect, or a security-sensitive follow-up." });
+  }
+  if (commentOnly) return findings;
+
+  const credential = text.match(SECRET_ASSIGNMENT);
+  if ((SECRET_LITERAL.test(text) || credential) &&
+      !(credential && isPlaceholderCredential(credential[2]))) {
+    add({ category: "security", severity: "high", confidence: "high", title: "Possible hard-coded credential", detail: "A credential-like literal was detected. Its value is redacted; verify whether it is active and rotate it if exposed." });
+  }
+
+  if (/\beval\s*\(|\bnew\s+Function\s*\(/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "medium", title: "Dynamic code evaluation", detail: "Trace whether attacker-controlled or externally supplied data can reach this dynamic code execution sink." });
+  }
+  if (/\.innerHTML\s*=|dangerouslySetInnerHTML\s*=|insertAdjacentHTML\s*\(|document\.write\s*\(/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "medium", title: "HTML injection sink", detail: "Trace the value back to its source. Use text rendering or a context-aware sanitizer for untrusted HTML." });
+  }
+
+  const shellCall = text.match(/\b(exec|execSync|spawn|spawnSync)\s*\((.*)/i);
+  if (shellCall) {
+    const commandPart = shellCall[2];
+    const interpolated = /\x60[^\x60]*\$\{|["'][^"']*["']\s*\+|%\s*(?:\w|[({])/i.test(commandPart);
+    const shellOption = /\bshell\s*:\s*true\b/i.test(text);
+    add({
+      category: "security",
+      severity: interpolated || shellOption ? "high" : "medium",
+      confidence: interpolated || shellOption ? "medium" : "low",
+      title: interpolated || shellOption ? "Potential command injection" : "Process execution requires input review",
+      detail: interpolated || shellOption
+        ? "Avoid building shell commands from values. Prefer fixed executables with argument arrays and shell:false; validate any externally controlled arguments."
+        : "Process execution is not inherently vulnerable. Trace the command and arguments to confirm that untrusted input cannot alter the operation."
+    });
+  }
+
+  if (/\brejectUnauthorized\s*:\s*false\b|\bverify\s*=\s*False\b/i.test(text)) {
+    add({ category: "security", severity: "high", confidence: "high", title: "TLS certificate verification disabled", detail: "Disabling certificate verification permits server impersonation and interception. Remove the override outside tightly controlled tests." });
+  }
+  if (/\byaml\.load\s*\(/i.test(text) && !/\b(?:SafeLoader|safe_load)\b/i.test(text)) {
+    add({ category: "security", severity: "high", confidence: "medium", title: "Potential unsafe YAML deserialization", detail: "Use yaml.safe_load or an explicitly safe loader when YAML may be supplied by an untrusted source." });
+  }
+  if (/\bpickle\.loads?\s*\(/i.test(text)) {
+    add({ category: "security", severity: "high", confidence: "high", title: "Python pickle deserialization", detail: "Pickle can execute code during deserialization. Never load pickle data from an untrusted or user-controlled source." });
+  }
+  if (/\bunserialize\s*\(/i.test(text)) {
+    add({ category: "security", severity: "high", confidence: "medium", title: "PHP object deserialization", detail: "Do not unserialize untrusted input. Prefer a data-only format and constrain allowed classes when legacy compatibility is required." });
+  }
+  const sqlOnLine = /(?:\b(?:query|execute|raw|whereRaw|queryRawUnsafe|executeSqlRaw|fromSqlRaw|executeRaw)\s*\(|\.query\s*\()\s*(?:\x60[^\x60]*\$\{|f["'][^"']*\{|["'][^"']*\$[A-Za-z_]\w*[^"']*["']|["'][^"']*["']\s*(?:\+|%))/i;
+  if (sqlOnLine.test(text)) {
+    add({ category: "security", severity: "high", confidence: "medium", title: "Potential SQL injection", detail: "The query appears to be assembled through interpolation or concatenation. Use parameterized queries and bind all data values." });
+  }
+
+  if (/(?:fetch|axios\.(?:get|post|put|delete|request)|https?\.request)\s*\(\s*(?:req|request)\.(?:query|body|params)\b/i.test(text)) {
+    add({ category: "security", severity: "high", confidence: "medium", title: "Potential server-side request forgery (SSRF)", detail: "A request destination appears to come directly from client input. Enforce an allowlist, block private/link-local ranges, and validate redirects." });
+  }
+  if (/\b(?:res|response)\.redirect\s*\(\s*(?:req|request)\.(?:query|body|params)\b/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "medium", title: "Potential open redirect", detail: "Do not redirect directly to a client-supplied URL. Resolve destinations against an allowlist or use application-owned route identifiers." });
+  }
+  if (/\b(?:cors|Access-Control-Allow-Origin)\b/i.test(text) &&
+      /origin\s*:\s*["']?\*|Access-Control-Allow-Origin["']\s*,\s*["']\*/i.test(text) &&
+      /credentials\s*:\s*true|Access-Control-Allow-Credentials["']\s*,\s*["']true/i.test(text)) {
+    add({ category: "security", severity: "high", confidence: "medium", title: "Wildcard CORS combined with credentials", detail: "A wildcard origin must not be used with credentialed cross-origin access. Restrict origins to explicit trusted domains." });
+  }
+  if (/\bjwt\.decode\s*\(/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "low", title: "JWT decoded without visible signature verification", detail: "jwt.decode does not verify a token signature. Use jwt.verify with an explicit algorithm and validate issuer, audience, and expiry before trusting claims." });
+  }
+  if (/\b(?:createHash|hashlib\.new)\s*\(\s*["'](?:md5|sha1)["']|\b(?:md5|sha1)\s*\(\s*(?:\$?password|passwd|user\.password)/i.test(text)) {
+    add({ category: "security", severity: "high", confidence: "medium", title: "Weak password hashing algorithm", detail: "MD5 and SHA-1 are unsuitable for password storage. Use a password hashing function such as Argon2id, scrypt, or bcrypt with an appropriate work factor." });
+  }
+  if (/\b(?:token|secret|nonce|session|resetToken)\w*\s*[:=]\s*Math\.random\s*\(/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "medium", title: "Insecure randomness for a security-sensitive value", detail: "Math.random is not cryptographically secure. Use a cryptographic random-number generator for tokens, secrets, and session identifiers." });
+  }
+  if (/\b(?:readFile|writeFile|unlink|createReadStream|createWriteStream)\s*\(\s*(?:req|request)\.(?:query|body|params)\b/i.test(text)) {
+    add({ category: "security", severity: "high", confidence: "medium", title: "Potential path traversal in file access", detail: "A filesystem path appears to use client-controlled input. Resolve it against a fixed base directory and verify the final path remains inside that directory." });
+  }
+  if (/\b(?:res|response)\.(?:json|send)\s*\(\s*\{[^}]*\b(?:error|err)\.stack\b/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "medium", title: "Internal stack trace exposed in response", detail: "Stack traces can expose internal paths and implementation details. Log the full error server-side and return a generic error identifier to clients." });
+  }
+  if (/\b(?:httpOnly|httponly)\s*:\s*false\b/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "medium", title: "Cookie accessible to JavaScript", detail: "Session cookies should normally use HttpOnly, Secure, and an appropriate SameSite policy to reduce theft and cross-site request risks." });
+  }
+  if (/\b(?:DEBUG|debug)\s*=\s*(?:True|true)\b/.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "medium", title: "Debug mode enabled", detail: "Debug mode should not be enabled in production because it can expose stack traces, configuration, and internal request data." });
+  }
+  if (/\bchmod\s+(?:0o)?777\b|\b(?:fs(?:\.promises)?\.)?chmod(?:Sync)?\s*\([^)]*,\s*(?:0o)?777\b/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "medium", title: "Overly permissive filesystem permissions", detail: "World-writable permissions can expose application files or secrets to other local users. Apply the least permissive mode required." });
+  }
+  if (/\b(?:new\s+RegExp|RegExp)\s*\(\s*(?:req|request)\.(?:query|body|params)\b/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "medium", title: "Regular expression constructed from client input", detail: "Attacker-controlled patterns can cause excessive backtracking or unexpected matching. Bound input length and use a safe, constrained pattern." });
+  }
+  if (/\bRuntime\.getRuntime\s*\(\s*\)\.exec\s*\(|\bProcess\.Start\s*\(/i.test(text)) {
+    add({ category: "security", severity: "medium", confidence: "low", title: "Native process execution", detail: "Trace whether any external input can reach the executable or arguments. Prefer structured argument APIs and strict validation." });
+  }
+
+  if (/\.forEach\s*\(\s*async\b/.test(text)) {
+    add({ category: "bugs", severity: "medium", confidence: "high", title: "Async callback passed to forEach", detail: "forEach does not wait for promises returned by an async callback. Use for...of for sequential work or await Promise.all(items.map(...)) for controlled parallel work." });
+  }
+  if (/\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(text)) {
+    add({ category: "bugs", severity: "medium", confidence: "high", title: "Exception silently swallowed", detail: "An empty catch block hides failures and makes recovery difficult. Handle the error explicitly or add contextual logging and a deliberate fallback." });
+  }
+  if (/\/(?:\\.|[^/\\])+[+*]\)(?:[+*]|\{\d+,\})/.test(text)) {
+    add({ category: "performance", severity: "medium", confidence: "low", title: "Potential catastrophic regular-expression backtracking", detail: "Nested or repeated quantifiers can cause exponential matching time on crafted input. Bound input length, simplify the expression, or use a linear-time pattern strategy." });
+  }
+
+  if (/\b(?:readFileSync|writeFileSync|readdirSync|statSync|existsSync)\s*\(/.test(text) &&
+      [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"].includes(path.extname(file).toLowerCase())) {
+    add({ category: "performance", severity: "low", confidence: "medium", title: "Synchronous filesystem operation", detail: "Synchronous filesystem calls block the Node.js event loop. Prefer asynchronous APIs in request handlers or latency-sensitive server paths." });
+  }
+
+  return findings;
+}
+
+function findBraceBlockEnd(lines, startIndex, maxLines = 80) {
+  let depth = 0;
+  let opened = false;
+  let blockComment = false;
+  const end = Math.min(lines.length, startIndex + maxLines);
+  for (let index = startIndex; index < end; index++) {
+    const line = lines[index];
+    let quote = "";
+    let escaped = false;
+    for (let cursor = 0; cursor < line.length; cursor++) {
+      const character = line[cursor];
+      const next = line[cursor + 1];
+      if (blockComment) {
+        if (character === "*" && next === "/") { blockComment = false; cursor++; }
+        continue;
+      }
+      if (quote) {
+        if (escaped) escaped = false;
+        else if (character === "\\") escaped = true;
+        else if (character === quote) quote = "";
+        continue;
+      }
+      if (character === "/" && next === "/") break;
+      if (character === "/" && next === "*") { blockComment = true; cursor++; continue; }
+      if (character === "'" || character === '"' || character === "\x60") { quote = character; continue; }
+      if (character === "{") { depth++; opened = true; }
+      else if (character === "}" && opened) depth--;
+    }
+    if (opened && depth <= 0) return index;
+  }
+  return Math.min(lines.length - 1, startIndex + 15);
+}
+
+function classifyFileHeuristics(file) {
+  const findings = [];
+  const lines = String(file.content || "").split(/\r?\n/);
+  const extension = path.extname(file.path).toLowerCase();
+  const isJs = [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte"].includes(extension);
+  const add = (lineNumber, line, rule) => findings.push(makeHeuristicFinding(file.path, lineNumber, line, rule));
+
+  for (let index = 0; index < lines.length; index++) {
+    const line = lines[index];
+    if (!isJs || !/\b(?:for|while)\s*\([^)]*\)\s*\{/.test(line)) continue;
+    const end = findBraceBlockEnd(lines, index);
+    const block = lines.slice(index, end + 1);
+    const queryIndex = block.findIndex(value => /\b(?:findMany|findUnique|findFirst|findOne|query|execute|queryRaw|select)\s*\(/i.test(value));
+    const awaitIndex = block.findIndex(value => /\bawait\b/.test(value));
+    if (queryIndex > 0) {
+      add(index + 1, line, {
+        category: "performance", severity: "medium", confidence: "medium",
+        title: "Potential N+1 database access in loop",
+        detail: "A database-like query appears inside a loop. Consider batching, eager loading, or a single set-based query; verify that this is not intentionally bounded."
+      });
+    } else if (awaitIndex > 0) {
+      add(index + awaitIndex + 1, lines[index + awaitIndex], {
+        category: "performance", severity: "medium", confidence: "medium",
+        title: "Sequential asynchronous work inside loop",
+        detail: "Awaiting each iteration serially can increase latency. Where operations are independent, use bounded concurrency or Promise.all; preserve ordering and rate limits where required."
+      });
+    }
+  }
+
+  const source = String(file.content || "");
+  const multilineRules = [
+    {
+      pattern: /(?:\b(?:query|execute|raw|whereRaw|queryRawUnsafe|executeSqlRaw|fromSqlRaw|executeRaw)\s*\(|\.query\s*\()\s*(?:\x60[^\x60]{0,500}\$\{|f["'][^"']{0,500}\{|["'][^"']{0,500}\$[A-Za-z_]\w*[^"']*["']|["'][^"']{0,300}["']\s*(?:\+|%))/i,
+      rule: { category: "security", severity: "high", confidence: "medium", title: "Potential SQL injection", detail: "The query call and dynamic value appear on separate lines. Use parameterized queries and bind all data values." }
+    },
+    {
+      pattern: /(?:fetch|axios\.(?:get|post|put|delete|request)|https?\.request)\s*\(\s*(?:req|request)\.(?:query|body|params)\b/i,
+      rule: { category: "security", severity: "high", confidence: "medium", title: "Potential server-side request forgery (SSRF)", detail: "A request destination appears to come from client input across multiple lines. Enforce an allowlist, block private/link-local ranges, and validate redirects." }
+    },
+    {
+      pattern: /\b(?:res|response)\.redirect\s*\(\s*(?:req|request)\.(?:query|body|params)\b/i,
+      rule: { category: "security", severity: "medium", confidence: "medium", title: "Potential open redirect from client input", detail: "Validate the redirect target against an allowlist instead of accepting a client-supplied URL." }
+    },
+    {
+      pattern: /(?:origin\s*:\s*["']\*["'][\s\S]{0,300}credentials\s*:\s*true|credentials\s*:\s*true[\s\S]{0,300}origin\s*:\s*["']\*["'])/i,
+      rule: { category: "security", severity: "high", confidence: "medium", title: "Wildcard CORS combined with credentials", detail: "A wildcard origin must not be used with credentialed cross-origin access. Restrict origins to explicit trusted domains." }
+    },
+    {
+      pattern: /\b(?:subprocess\.(?:run|call|Popen)|Popen)\s*\([\s\S]{0,240}\bshell\s*=\s*True\b/i,
+      rule: { category: "security", severity: "high", confidence: "medium", title: "Shell execution enabled for subprocess", detail: "shell=True can turn untrusted command fragments into command injection. Prefer an executable plus an argument array and validate all arguments." }
+    },
+    {
+      pattern: /\b(?:readFile|writeFile|unlink|createReadStream|createWriteStream)\s*\(\s*(?:path\.)?(?:join|resolve)\s*\([\s\S]{0,180}(?:req|request)\.(?:query|body|params)\b/i,
+      rule: { category: "security", severity: "high", confidence: "medium", title: "Potential path traversal in filesystem path", detail: "Client-controlled path data reaches a filesystem operation. Resolve against a fixed base path, normalize it, and reject paths outside the allowed directory." }
+    },
+    {
+      pattern: /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/,
+      rule: { category: "bugs", severity: "medium", confidence: "high", title: "Exception silently swallowed", detail: "An empty catch block hides failures. Handle the error explicitly or add contextual logging and a deliberate fallback." }
+    }
   ];
-  return rules.filter(rule => rule.test(line)).map(rule => ({
-    category: rule.category, severity: rule.severity, title: rule.title, file, line: lineNumber,
-    evidence: redactLine(line.trim().slice(0, 240)), note: rule.detail, confidence: "medium",
-    source: "static-heuristic", verification: "needs_review"
-  }));
+  for (const entry of multilineRules) {
+    const flags = entry.pattern.flags.includes("g") ? entry.pattern.flags : entry.pattern.flags + "g";
+    const pattern = new RegExp(entry.pattern.source, flags);
+    let occurrence = 0;
+    for (const match of source.matchAll(pattern)) {
+      if (occurrence++ >= 8) break;
+      const lineNumber = source.slice(0, match.index).split(/\r?\n/).length;
+      const line = lines[lineNumber - 1] || "";
+      if (!findings.some(item => item.title === entry.rule.title && item.line === lineNumber)) {
+        add(lineNumber, line, entry.rule);
+      }
+    }
+  }
+
+  if (isJs && /\buseEffect\s*\(/.test(file.content) && /\bsetInterval\s*\(/.test(file.content) && !/\bclearInterval\s*\(/.test(file.content)) {
+    const lineNumber = Math.max(1, lines.findIndex(line => /\bsetInterval\s*\(/.test(line)) + 1);
+    add(lineNumber, lines[lineNumber - 1], {
+      category: "bugs", severity: "medium", confidence: "low",
+      title: "Possible interval leak in React effect",
+      detail: "An interval is created in a file using useEffect, but no clearInterval call is visible in this file. Return a cleanup function from the effect when the timer is no longer needed."
+    });
+  }
+
+  return findings;
 }
 
 function walkRepository(root, limits = {}) {
   const maxFiles = limits.maxFiles || 5000;
   const maxFileBytes = limits.maxFileBytes || 256 * 1024;
+  const maxTotalBytes = limits.maxTotalBytes || 64 * 1024 * 1024;
   const files = [];
   const sensitiveFiles = [];
   let skippedLarge = 0;
+  let skippedBudget = 0;
+  let totalBytes = 0;
   let truncated = false;
   function visit(directory, relativeDirectory) {
-    if (files.length >= maxFiles) { truncated = true; return; }
+    if (files.length >= maxFiles || totalBytes >= maxTotalBytes) { truncated = true; return; }
     let entries;
     try { entries = fs.readdirSync(directory, { withFileTypes: true }).sort((a,b) => a.name.localeCompare(b.name)); }
     catch { return; }
     for (const entry of entries) {
-      if (files.length >= maxFiles) { truncated = true; break; }
+      if (files.length >= maxFiles || totalBytes >= maxTotalBytes) { truncated = true; break; }
       const relative = relativeDirectory ? relativeDirectory + "/" + entry.name : entry.name;
       const full = path.join(directory, entry.name);
       if (entry.isSymbolicLink()) continue;
@@ -97,38 +354,49 @@ function walkRepository(root, limits = {}) {
       if (isSensitiveFile(relative)) { sensitiveFiles.push(relative); continue; }
       const extension = path.extname(entry.name).toLowerCase();
       const base = entry.name.toLowerCase();
+      if (/\.min\.(?:js|css)$|\.bundle\.(?:js|css)$|\.generated\.[^.]+$|\.d\.ts$/i.test(base)) continue;
       const manifest = ["package.json","package-lock.json","npm-shrinkwrap.json","composer.json","composer.lock","pyproject.toml","requirements.txt","poetry.lock","pipfile","pipfile.lock","cargo.toml","cargo.lock","go.mod","go.sum","pom.xml","build.gradle","build.gradle.kts","gemfile","gemfile.lock","readme","readme.md","dockerfile","makefile","justfile","tsconfig.json"].includes(base);
       if (!manifest && !EXTENSIONS.has(extension)) continue;
       let stat;
       try { stat = fs.statSync(full); } catch { continue; }
       if (stat.size > maxFileBytes) { skippedLarge++; continue; }
       if (!stat.size) continue;
+      if (totalBytes + stat.size > maxTotalBytes) { skippedBudget++; continue; }
       let content;
       try { content = fs.readFileSync(full, "utf8"); } catch { continue; }
       if (content.includes("\u0000")) continue;
       files.push({ path: relative.replace(/\\/g, "/"), fullPath: full, size: stat.size, extension, content });
+      totalBytes += stat.size;
     }
   }
   visit(root, "");
-  return { files, sensitiveFiles, skippedLarge, truncated };
+  return { files, sensitiveFiles, skippedLarge, skippedBudget, totalBytes, truncated };
 }
 
-function buildHeuristicFindings(files, maxFindings = 80) {
+function buildHeuristicFindings(files, maxFindings = 120) {
   const findings = [];
   const seen = new Set();
+  const severityRank = { critical: 4, high: 3, medium: 2, low: 1 };
+  const confidenceRank = { high: 3, medium: 2, low: 1 };
   for (const file of files) {
-    const lines = file.content.split(/\r?\n/);
+    const lines = String(file.content || "").split(/\r?\n/);
     for (let index = 0; index < lines.length; index++) {
       for (const finding of classifyHeuristics(file.path, index + 1, lines[index])) {
         const key = [finding.category, finding.file, finding.line, finding.title].join(":");
-        if (seen.has(key)) continue;
-        seen.add(key);
-        findings.push(finding);
-        if (findings.length >= maxFindings) return findings;
+        if (!seen.has(key)) { seen.add(key); findings.push(finding); }
       }
     }
+    for (const finding of classifyFileHeuristics(file)) {
+      const key = [finding.category, finding.file, finding.line, finding.title].join(":");
+      if (!seen.has(key)) { seen.add(key); findings.push(finding); }
+    }
   }
-  return findings;
+  findings.sort((a, b) =>
+    (severityRank[b.severity] || 0) - (severityRank[a.severity] || 0) ||
+    (confidenceRank[b.confidence] || 0) - (confidenceRank[a.confidence] || 0) ||
+    a.file.localeCompare(b.file) || a.line - b.line
+  );
+  return findings.slice(0, Math.max(1, maxFindings));
 }
 
 function chooseContextFiles(files, limits = {}) {
@@ -192,7 +460,7 @@ function buildAnalysisPrompt({ repository, branch, categories, summary, indicato
   };
   const focus = categories.map(category => "- " + category.toUpperCase() + ": " + descriptions[category]).join("\n");
   const indicatorText = indicators.length
-    ? indicators.map((item, index) => String(index + 1) + ". [" + item.severity.toUpperCase() + "] " + item.category + " — " + item.title + " — " + item.file + ":" + item.line + " — " + item.note + " — needs_review").join("\n")
+    ? indicators.map((item, index) => String(index + 1) + ". [" + item.severity.toUpperCase() + "] " + item.category + " — " + item.title + " — " + item.file + ":" + item.line + " — " + item.note + " — confidence: " + item.confidence + " — needs_review").join("\n")
     : "No static indicators detected. This does not prove the repository is free of defects.";
   const context = files.map(file => "### FILE: " + file.path + "\n~~~text\n" + file.content + "\n~~~").join("\n\n");
   const schema = {
@@ -209,8 +477,11 @@ function buildAnalysisPrompt({ repository, branch, categories, summary, indicato
     "You are a senior software engineer performing a rigorous, evidence-led repository audit.",
     "Repository: " + repository,
     "Branch scanned: " + branch,
-    "Scan summary: " + summary.fileCount + " text files inspected; " + summary.sensitiveFilesCount + " sensitive files excluded from reading; " + summary.skippedLarge + " large files skipped; source context includes " + files.length + " files.",
+    "Scan summary: " + summary.fileCount + " text files inspected; " + summary.sensitiveFilesCount + " sensitive files excluded from reading; " + summary.skippedLarge + " large files skipped; " + summary.skippedBudget + " files skipped by scan budget; source context includes " + files.length + " files; " + (summary.heuristicFindingsCount || 0) + " static signals detected.",
     "Detected stack: " + summary.stack.join(", ") + ".",
+    "Static signal counts: bugs=" + ((summary.heuristicCountsByCategory || {}).bugs || 0) +
+      ", security=" + ((summary.heuristicCountsByCategory || {}).security || 0) +
+      ", performance=" + ((summary.heuristicCountsByCategory || {}).performance || 0) + ".",
     "",
     "SCOPE — analyze only these requested areas:",
     focus,
@@ -226,6 +497,11 @@ function buildAnalysisPrompt({ repository, branch, categories, summary, indicato
     "5. Never reproduce or request secret values. Treat credential-like content as redacted.",
     "6. Avoid generic best-practice advice. Findings must be actionable, non-duplicated, and specific to this repository.",
     "7. State when a category could not be assessed because source or runtime evidence was unavailable.",
+    "8. Trace data from external sources (HTTP parameters, uploaded files, environment, database records) to sensitive sinks such as SQL, shell, filesystem, HTML, redirects, and outbound network requests.",
+    "9. Check asynchronous correctness: unawaited async callbacks, swallowed exceptions, timer cleanup, transaction boundaries, retries, and concurrent updates.",
+    "10. Check performance hotspots: database work inside loops, sequential awaits, synchronous I/O on server paths, unbounded concurrency, repeated expensive transformations, and regex denial-of-service risks.",
+    "11. Check security configuration: CORS credentials/origins, TLS verification, cookie flags, password hashing, JWT signature verification, debug output, upload handling, and secret exposure.",
+    "12. A static sink is not proof of exploitability. Trace the source-to-sink path when possible and reduce confidence when the source is unknown.",
     "",
     "OUTPUT FORMAT:",
     "First provide a concise executive summary. Then emit exactly one machine-readable block containing valid JSON and no comments:",
@@ -277,10 +553,21 @@ async function prepareRepositoryAnalysis({ repoUrl, branch, categories, workspac
   const indicators = buildHeuristicFindings(walked.files);
   const contextFiles = chooseContextFiles(walked.files);
   const detected = detectStack(walked.files);
+  const indicatorCounts = {
+    byCategory: {}, bySeverity: {}
+  };
+  for (const indicator of indicators) {
+    indicatorCounts.byCategory[indicator.category] = (indicatorCounts.byCategory[indicator.category] || 0) + 1;
+    indicatorCounts.bySeverity[indicator.severity] = (indicatorCounts.bySeverity[indicator.severity] || 0) + 1;
+  }
   const summary = {
     fileCount: walked.files.length, sensitiveFilesCount: walked.sensitiveFiles.length,
-    skippedLarge: walked.skippedLarge, truncated: walked.truncated,
-    stack: detected.stack, extensions: detected.extensions, contextFilesCount: contextFiles.length
+    skippedLarge: walked.skippedLarge, skippedBudget: walked.skippedBudget,
+    scannedBytes: walked.totalBytes, truncated: walked.truncated,
+    stack: detected.stack, extensions: detected.extensions, contextFilesCount: contextFiles.length,
+    detectionVersion: "2.0", heuristicFindingsCount: indicators.length,
+    heuristicCountsByCategory: indicatorCounts.byCategory,
+    heuristicCountsBySeverity: indicatorCounts.bySeverity
   };
   const prompt = buildAnalysisPrompt({
     repository: repository.fullName, branch: resolvedBranch, categories: selectedCategories,
@@ -410,5 +697,6 @@ module.exports = {
   CATEGORIES, normalizeGithubRepoUrl, validateBranchName, isSensitiveFile,
   isSafeRelativePath, redactLine, classifyHeuristics, walkRepository,
   buildHeuristicFindings, chooseContextFiles, detectStack, buildAnalysisPrompt,
-  prepareRepositoryAnalysis, parseStructuredFindings, readFileExcerpt, buildFixPrompt
+  prepareRepositoryAnalysis, parseStructuredFindings, readFileExcerpt, buildFixPrompt,
+  classifyFileHeuristics, findBraceBlockEnd
 };

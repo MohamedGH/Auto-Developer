@@ -225,6 +225,10 @@ function renderAnalysis(analysis) {
   panel.hidden = false;
   const summary = analysis.summary || {};
   const stack = (summary.stack || []).join(", ") || "Unknown";
+  const counts = summary.heuristicCountsByCategory || {};
+  const detectorSummary = ["bugs", "security", "performance"]
+    .map(category => category + ": " + (counts[category] || 0))
+    .join(" · ");
   const statusText = {
     scanning: "Cloning and scanning repository…",
     prepared: "Scan complete. Ready to send the audit to ChatGPT.",
@@ -245,12 +249,15 @@ function renderAnalysis(analysis) {
     '</div>' +
     '<div class="analysis-meta"><b>' + escapeHtml(analysis.repository || analysis.repoUrl || "Repository") + '</b>' +
       ' · branch ' + escapeHtml(analysis.branch || "default") + ' · ' + escapeHtml(stack) + '</div>' +
+    '<div class="analysis-meta"><b>Static signals v' + escapeHtml(summary.detectionVersion || "1") + ':</b> ' + escapeHtml(detectorSummary) +
+      ' · ' + escapeHtml(summary.heuristicFindingsCount || 0) + ' prioritized signal(s)</div>' +
     (summary.truncated ? '<p class="analysis-warning">File scan reached its configured limit. Some files may not have been inspected.</p>' : '') +
     (summary.skippedLarge ? '<p class="analysis-warning">' + escapeHtml(summary.skippedLarge) + ' large files were skipped.</p>' : '') +
+    (summary.skippedBudget ? '<p class="analysis-warning">' + escapeHtml(summary.skippedBudget) + ' files skipped to stay within the scan memory budget.</p>' : '') +
     ((analysis.indicators || []).length ? '<details class="indicator-list"><summary>Static indicators requiring verification (' + analysis.indicators.length + ')</summary>' +
-      analysis.indicators.slice(0, 30).map(item =>
+      analysis.indicators.slice(0, 40).map(item =>
         '<div class="indicator-item"><span class="task-status ' + escapeHtml(item.severity) + '">' + escapeHtml(item.severity) + '</span>' +
-        '<span><b>' + escapeHtml(item.title) + '</b><small>' + escapeHtml(item.file) + ':' + escapeHtml(item.line) + ' · ' + escapeHtml(item.note) + '</small></span></div>'
+        '<span><b>' + escapeHtml(item.title) + '</b><small>' + escapeHtml(item.category) + ' · confidence: ' + escapeHtml(item.confidence) + ' · ' + escapeHtml(item.file) + ':' + escapeHtml(item.line) + ' · ' + escapeHtml(item.note) + '</small></span></div>'
       ).join("") + '</details>' : '<p class="analysis-meta">No static indicators detected. This does not prove that the repository is defect-free.</p>');
 
   const findings = Array.isArray(analysis.findings) ? analysis.findings : [];

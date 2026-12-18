@@ -152,3 +152,33 @@ Safety boundaries:
 - If a test or another process modifies files outside the approved patch, or changes a patched file unexpectedly, the loop stops instead of overwriting those changes.
 - The loop never commits or pushes. After successful checks, publication still requires the separate typed branch confirmation and remote-head verification.
 - If Auto Developer restarts during a loop, the loop is marked interrupted. It is not resumed automatically because ChatGPT may already have received the request or a patch may already have been applied.
+
+
+## Expanded static detection engine (v1.5)
+
+The repository scan now combines line-level indicators with bounded multi-line patterns and simple control-flow context. The detection summary reports a rule-engine version and counts by category and severity; results are prioritized by severity and confidence.
+
+### Security signals
+
+- Dynamic code execution and HTML injection sinks (\`eval\`, \`Function\`, \`innerHTML\`, \`dangerouslySetInnerHTML\`, \`document.write\`).
+- Potential SQL injection where query strings appear to use interpolation or concatenation, including common ORM/raw-query APIs.
+- Potential SSRF and open redirects when request destinations are taken directly from request parameters.
+- Shell command construction, Python subprocess usage with \`shell=True\`, and native process execution.
+- Unsafe YAML/pickle/PHP deserialization, weak password hashing, JWT decoding without visible signature verification, insecure randomness for security-sensitive values, and TLS verification disabled.
+- Wildcard CORS combined with credentials, permissive filesystem permissions, direct client-controlled file access, stack-trace disclosure, debug mode, and insecure cookie flags.
+- Credential-like literals are redacted; obvious placeholder/environment references are less likely to be reported as secrets.
+
+### Bug and performance signals
+
+- Async callbacks passed to \`forEach\`, swallowed exceptions, and possible React timer leaks.
+- Database-like queries inside loops (possible N+1 access) and sequential awaited work in loops.
+- Synchronous filesystem calls in JavaScript/TypeScript server code.
+- Multi-line checks are used for SQL/query construction, request URL flows, CORS configuration, Python subprocess options, path construction, and empty catch blocks.
+- The scanner has a 64 MiB total source-read budget and skips minified bundles, generated declaration files, vendor/dependency folders, and oversized files to keep memory usage bounded.
+
+### Interpretation
+
+- These are static indicators, not proof of exploitability or runtime impact. Every result is marked \`needs_review\`; ChatGPT is asked to validate source-to-sink paths and cite exact evidence before it becomes an actionable finding.
+- The rules are intentionally conservative. Dynamic language behavior, framework conventions, taint propagation through helper functions, authorization policy, dependency CVEs, and runtime-only conditions cannot be conclusively established by these patterns.
+- Regular-expression backtracking signals are deliberately low-confidence until attacker-controlled input and input size are verified.
+- A clean scan does not prove that the repository is secure, bug-free, or performant. For deeper assurance, add framework-specific linters, SAST/taint tools, dependency auditing, and runtime profiling to the project’s approved validation commands.

@@ -1,8 +1,8 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "private": true,
-  "description": "Guided repository analysis, guarded patches, automatic test-failure repair and validation",
+  "description": "Guided repository analysis with expanded bug, security and performance heuristics",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"
