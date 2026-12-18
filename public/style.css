@@ -112,3 +112,12 @@ label{display:grid;gap:5px;margin:10px 0}input{width:100%;background:var(--panel
 .repair-attempt pre{white-space:pre-wrap;overflow:auto;max-height:320px;background:#090f1c;border:1px solid var(--line);padding:10px;border-radius:7px;font:10px/1.5 Consolas,monospace}
 .repair-attempt details{margin-top:8px}
 @media(max-width:520px){.repair-loop-controls{align-items:stretch;flex-direction:column}.repair-loop-controls>*{width:100%}}
+
+.browser-attach-panel{border-color:#34466d;background:linear-gradient(145deg,#17233d,#121b30)}
+.browser-attach-fields{display:grid;grid-template-columns:minmax(220px,1.3fr) auto minmax(260px,1.7fr) auto;align-items:end;gap:10px}
+.browser-attach-fields label{min-width:0;margin:0}
+.browser-attach-fields select{width:100%;min-width:0;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:9px;color:var(--text);outline:none;font:12px Segoe UI,Arial,sans-serif}
+.browser-attach-fields select:focus{border-color:var(--accent);box-shadow:0 0 0 3px #8b9cff1a}
+.browser-attach-help{margin-top:12px;padding:10px 12px;border:1px solid #35435f;border-radius:8px;color:#aebbd2;font-size:10px;line-height:1.55}
+@media(max-width:950px){.browser-attach-fields{grid-template-columns:minmax(0,1fr) auto}.browser-attach-fields label:nth-of-type(2){grid-column:1}.browser-attach-fields button:last-child{grid-column:2;grid-row:2}}
+@media(max-width:520px){.browser-attach-fields{grid-template-columns:1fr}.browser-attach-fields button{width:100%}.browser-attach-fields label:nth-of-type(2),.browser-attach-fields button:last-child{grid-column:auto;grid-row:auto}}

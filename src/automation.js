@@ -4,10 +4,52 @@ const { chromium } = require("playwright");
 const { parseStructuredFindings } = require("./analysis");
 const { extractUnifiedPatch } = require("./fix-pipeline");
 
+function normalizeCdpEndpoint(value) {
+  const input = String(value || "").trim();
+  if (!input) throw new Error("Enter the local browser debugging endpoint, for example http://127.0.0.1:9222.");
+
+  let url;
+  try {
+    url = new URL(input);
+  } catch {
+    throw new Error("The browser endpoint is invalid. Use a URL such as http://127.0.0.1:9222.");
+  }
+
+  if (!["http:", "https:", "ws:", "wss:"].includes(url.protocol)) {
+    throw new Error("The browser endpoint must use HTTP or WebSocket.");
+  }
+  if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname.toLowerCase())) {
+    throw new Error("For security, Auto Developer only connects to a browser debugging endpoint on this computer.");
+  }
+  if (url.username || url.password) {
+    throw new Error("Do not put credentials in the browser endpoint.");
+  }
+  url.hash = "";
+  return url.href.replace(/\/$/, "");
+}
+
+function selectBrowserPage(browser, contextIndex, pageIndex) {
+  if (!Number.isInteger(contextIndex) || contextIndex < 0 ||
+      !Number.isInteger(pageIndex) || pageIndex < 0) {
+    throw new Error("Select a valid browser window and tab.");
+  }
+  const contexts = browser.contexts();
+  const context = contexts[contextIndex];
+  if (!context) throw new Error("The selected browser window is no longer available. Find tabs again.");
+  const pages = context.pages();
+  const page = pages[pageIndex];
+  if (!page || page.isClosed()) throw new Error("The selected tab is no longer available. Find tabs again.");
+  return { context, page };
+}
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 class AutomationRunner {
-  constructor({ state, persist, log }) {
+  constructor({ state, persist, log, browserType = chromium }) {
+    this.browserType = browserType;
+    this.browser = null;
+    this.connectionMode = null;
+    this.browserEndpoint = null;
     this.state = state;
     this.persist = persist;
     this.log = log;
@@ -80,6 +122,94 @@ class AutomationRunner {
     throw new Error("ChatGPT message composer was not found. Sign in normally and check that chatgpt.com has finished loading.");
   }
 
+  async listBrowserTabs(endpoint) {
+    const safeEndpoint = normalizeCdpEndpoint(endpoint);
+    let browser;
+    try {
+      browser = await this.browserType.connectOverCDP(safeEndpoint, { timeout: 10000 });
+      const tabs = [];
+      const contexts = browser.contexts();
+      for (let contextIndex = 0; contextIndex < contexts.length; contextIndex++) {
+        const pages = contexts[contextIndex].pages();
+        for (let pageIndex = 0; pageIndex < pages.length; pageIndex++) {
+          const page = pages[pageIndex];
+          if (page.isClosed()) continue;
+          tabs.push({
+            contextIndex,
+            pageIndex,
+            title: await page.title().catch(() => ""),
+            url: page.url()
+          });
+        }
+      }
+      return tabs;
+    } catch (error) {
+      if (/ECONNREFUSED|connect ECONNREFUSED|failed to connect|websocket error/i.test(error.message)) {
+        throw new Error("Could not reach that browser. Start Chrome or Edge with remote debugging enabled and check the endpoint and port.");
+      }
+      throw new Error("Could not read browser tabs: " + error.message);
+    } finally {
+      // For connectOverCDP, browser.close() disconnects this Playwright client;
+      // it does not terminate the user's externally launched browser.
+      if (browser) await browser.close().catch(() => {});
+    }
+  }
+
+  async attachBrowser(endpoint, contextIndex, pageIndex) {
+    if (this.context && this.page && !this.page.isClosed()) {
+      throw new Error("A browser is already connected. Disconnect it before selecting another browser tab.");
+    }
+    const safeEndpoint = normalizeCdpEndpoint(endpoint);
+    let browser;
+    try {
+      browser = await this.browserType.connectOverCDP(safeEndpoint, { timeout: 10000 });
+      const selected = selectBrowserPage(browser, contextIndex, pageIndex);
+      this.browser = browser;
+      this.context = selected.context;
+      this.page = selected.page;
+      this.connectionMode = "cdp";
+      this.browserEndpoint = safeEndpoint;
+
+      browser.on("disconnected", () => {
+        if (this.browser !== browser) return;
+        this.browser = null;
+        this.context = null;
+        this.page = null;
+        this.connectionMode = null;
+        this.browserEndpoint = null;
+        this.browserReady = false;
+        this.state.browserStatus = "closed";
+        this.state.browserMode = null;
+        this.persist();
+        this.log({ type: "browser_disconnected" });
+      });
+
+      try {
+        await this.waitForComposer(15000);
+      } catch (error) {
+        throw new Error("The selected tab is not a ready ChatGPT conversation. Choose a tab on chatgpt.com and try again. " + error.message);
+      }
+
+      this.browserReady = true;
+      this.state.browserStatus = "ready";
+      this.state.browserMode = "attached";
+      this.persist();
+      this.log({ type: "browser_attached", endpoint: safeEndpoint, url: this.page.url() });
+      return { title: await this.page.title().catch(() => ""), url: this.page.url() };
+    } catch (error) {
+      if (this.browser === browser) {
+        this.browser = null;
+        this.context = null;
+        this.page = null;
+        this.connectionMode = null;
+        this.browserEndpoint = null;
+      }
+      this.browserReady = false;
+      if (browser) await browser.close().catch(() => {});
+      throw error;
+    }
+  }
+
   async openBrowser() {
     if (this.context && this.page && !this.page.isClosed()) {
       await this.waitForComposer(15000);
@@ -90,7 +220,8 @@ class AutomationRunner {
     if (this.context) await this.closeBrowser();
     fs.mkdirSync(this.userDataDir, { recursive: true });
     try {
-      this.context = await chromium.launchPersistentContext(this.userDataDir, {
+      this.connectionMode = "managed";
+      this.context = await this.browserType.launchPersistentContext(this.userDataDir, {
         headless: false,
         viewport: { width: 1440, height: 1000 }
       });
@@ -115,9 +246,20 @@ class AutomationRunner {
   async closeBrowser() {
     this.browserReady = false;
     const context = this.context;
+    const browser = this.browser;
+    const connectionMode = this.connectionMode;
     this.context = null;
     this.page = null;
-    if (context) await context.close().catch(() => {});
+    this.browser = null;
+    this.connectionMode = null;
+    this.browserEndpoint = null;
+
+    if (connectionMode === "cdp" && browser) {
+      // Disconnect only. The Chrome/Edge process and its tabs stay open.
+      await browser.close().catch(() => {});
+    } else if (context) {
+      await context.close().catch(() => {});
+    }
   }
 
   async composerText(locator) {
@@ -404,4 +546,4 @@ class AutomationRunner {
   }
 }
 
-module.exports = { AutomationRunner };
+module.exports = { AutomationRunner, normalizeCdpEndpoint, selectBrowserPage };

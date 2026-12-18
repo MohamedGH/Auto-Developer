@@ -25,6 +25,7 @@ function defaultState() {
   return {
     status: "idle",
     browserStatus: "closed",
+    browserMode: null,
     queue: [],
     currentIndex: 0,
     currentPrompt: null,
@@ -48,6 +49,7 @@ function loadState() {
     };
 
     loaded.browserStatus = "closed";
+    loaded.browserMode = null;
     const repairLoop = loaded.analysis && loaded.analysis.patchPipeline && loaded.analysis.patchPipeline.repairLoop;
     if (repairLoop && repairLoop.status === "running") {
       repairLoop.status = "interrupted";
@@ -691,6 +693,66 @@ app.post("/api/settings", (req, res) => {
   res.json(publicState());
 });
 
+app.post("/api/browser/tabs", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "Stop the active queue before changing browser connections." });
+  }
+  if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
+
+  const discoveryRunner = new AutomationRunner({ state, persist, log });
+  try {
+    const tabs = await discoveryRunner.listBrowserTabs(req.body && req.body.endpoint);
+    log({ type: "browser_tabs_discovered", count: tabs.length });
+    res.json({ tabs });
+  } catch (error) {
+    log({ type: "browser_tabs_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  }
+});
+
+app.post("/api/browser/attach", async (req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status)) {
+    return res.status(409).json({ error: "Stop the active queue before changing browser connections." });
+  }
+  if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
+  if (runner && runner.context) {
+    return res.status(409).json({ error: "Disconnect the current browser session before connecting to another tab." });
+  }
+
+  const body = req.body || {};
+  const contextIndex = Number(body.contextIndex);
+  const pageIndex = Number(body.pageIndex);
+  if (!Number.isInteger(contextIndex) || !Number.isInteger(pageIndex)) {
+    return res.status(400).json({ error: "Find the open tabs and select one before connecting." });
+  }
+
+  if (!runner) runner = new AutomationRunner({ state, persist, log });
+  state.browserStatus = "opening";
+  state.browserMode = null;
+  state.lastError = null;
+  persist();
+
+  runnerPromise = runner.attachBrowser(body.endpoint, contextIndex, pageIndex);
+  try {
+    await runnerPromise;
+    state.browserStatus = "ready";
+    state.browserMode = "attached";
+    persist();
+    log({ type: "browser_connected", mode: "attached" });
+    res.json(publicState());
+  } catch (error) {
+    await runner.closeBrowser().catch(() => {});
+    state.browserStatus = "error";
+    state.browserMode = null;
+    state.lastError = error.message;
+    persist();
+    log({ type: "browser_attach_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  } finally {
+    runnerPromise = null;
+  }
+});
+
 app.post("/api/browser/open", async (_req, res) => {
   if (["running", "paused", "stopping"].includes(state.status)) {
     return res.status(409).json({ error: "Stop the active queue before opening another browser session." });
@@ -706,12 +768,14 @@ app.post("/api/browser/open", async (_req, res) => {
   try {
     await runnerPromise;
     state.browserStatus = "ready";
+    state.browserMode = "managed";
     persist();
-    log({ type: "browser_connected" });
+    log({ type: "browser_connected", mode: "managed" });
     res.json(publicState());
   } catch (error) {
     await runner.closeBrowser().catch(() => {});
     state.browserStatus = "error";
+    state.browserMode = null;
     state.lastError = error.message;
     persist();
     log({ type: "browser_error", message: error.message });
@@ -727,6 +791,7 @@ app.post("/api/browser/close", async (_req, res) => {
   }
   if (runner) await runner.closeBrowser();
   state.browserStatus = "closed";
+  state.browserMode = null;
   persist();
   log({ type: "browser_closed" });
   res.json(publicState());

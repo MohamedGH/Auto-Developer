@@ -29,7 +29,7 @@
         <span class="step-number">01</span>
         <div>
           <strong>Connect ChatGPT</strong>
-          <p>Open the dedicated browser, sign in normally, then select the conversation to continue.</p>
+          <p>Open a dedicated browser, or connect to a Chrome/Edge window that is already running with debugging enabled.</p>
         </div>
       </div>
       <div class="setup-actions">
@@ -37,6 +37,30 @@
         <button class="primary" id="openBrowserBtn">Open ChatGPT</button>
         <button class="secondary" id="closeBrowserBtn" disabled>Close browser</button>
       </div>
+    </section>
+
+
+    <section class="panel browser-attach-panel">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">ALREADY OPEN BROWSER</div>
+          <h2>Connect to an existing Chrome or Edge tab</h2>
+          <p>Find the open tabs exposed by the browser's local debugging endpoint, then choose the ChatGPT conversation.</p>
+        </div>
+      </div>
+      <div class="browser-attach-fields">
+        <label>Local debugging endpoint
+          <input id="cdpEndpoint" type="url" value="http://127.0.0.1:9222" placeholder="http://127.0.0.1:9222">
+        </label>
+        <button class="secondary" id="findBrowserTabsBtn">Find open tabs</button>
+        <label>Browser tab
+          <select id="browserTabSelect" disabled>
+            <option value="">Find tabs first</option>
+          </select>
+        </label>
+        <button class="primary" id="connectBrowserTabBtn" disabled>Connect selected tab</button>
+      </div>
+      <p class="browser-attach-help"><strong>Requirement:</strong> the browser must have been started with <code>--remote-debugging-port</code> and a dedicated <code>--user-data-dir</code>. A normal Chrome window cannot be attached retroactively. See the README for the one-line PowerShell command.</p>
     </section>
 
     <section class="panel analysis-panel">

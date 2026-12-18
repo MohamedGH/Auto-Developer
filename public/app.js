@@ -326,7 +326,7 @@ function render(state) {
   $("started").textContent = state.startedAt ? new Date(state.startedAt).toLocaleString() : "—";
 
   const browserStatus = state.browserStatus || "closed";
-  $("browserStatus").textContent = browserStatus === "ready" ? "ChatGPT ready" :
+  $("browserStatus").textContent = browserStatus === "ready" ? (state.browserMode === "attached" ? "Existing browser connected" : "ChatGPT ready") :
     browserStatus === "opening" ? "Opening browser…" :
     browserStatus === "error" ? "Browser error" : "Browser closed";
   $("openBrowserBtn").disabled = active || browserStatus === "opening" || browserStatus === "ready";
@@ -418,10 +418,65 @@ $("openBrowserBtn").addEventListener("click", async () => {
   }
 });
 
+$("findBrowserTabsBtn").addEventListener("click", async () => {
+  const endpoint = $("cdpEndpoint").value.trim();
+  $("findBrowserTabsBtn").disabled = true;
+  $("browserTabSelect").disabled = true;
+  $("connectBrowserTabBtn").disabled = true;
+  $("browserTabSelect").innerHTML = '<option value="">Searching for browser tabs…</option>';
+  try {
+    const result = await api("/api/browser/tabs", { endpoint });
+    const select = $("browserTabSelect");
+    select.innerHTML = "";
+    if (!result.tabs.length) {
+      select.add(new Option("No open tabs found", ""));
+      setNotice("The browser responded, but no open tabs were found. Open ChatGPT in that browser and search again.", "warning");
+      return;
+    }
+    result.tabs.forEach(tab => {
+      const label = (tab.title || "Untitled tab") + " — " + (tab.url || "about:blank");
+      select.add(new Option(label, tab.contextIndex + ":" + tab.pageIndex));
+    });
+    const chatgptIndex = result.tabs.findIndex(tab => /(^|\.)chatgpt\.com\//i.test(tab.url || ""));
+    if (chatgptIndex >= 0) select.selectedIndex = chatgptIndex;
+    select.disabled = false;
+    $("connectBrowserTabBtn").disabled = false;
+    setNotice(result.tabs.length + " tab(s) found. Select the ChatGPT conversation to connect.", "success");
+  } catch (error) {
+    $("browserTabSelect").innerHTML = '<option value="">Could not find tabs</option>';
+    setNotice(error.message, "error");
+  } finally {
+    $("findBrowserTabsBtn").disabled = false;
+  }
+});
+
+$("connectBrowserTabBtn").addEventListener("click", async () => {
+  const selection = $("browserTabSelect").value;
+  if (!selection) return;
+  const [contextIndex, pageIndex] = selection.split(":").map(Number);
+  $("connectBrowserTabBtn").disabled = true;
+  try {
+    const result = await api("/api/browser/attach", {
+      endpoint: $("cdpEndpoint").value.trim(),
+      contextIndex,
+      pageIndex
+    });
+    render(result);
+    setNotice("Connected to the selected ChatGPT tab. Auto Developer will use this conversation; disconnecting will not close Chrome or Edge.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  } finally {
+    $("connectBrowserTabBtn").disabled = false;
+  }
+});
+
 $("closeBrowserBtn").addEventListener("click", async () => {
   try {
     render(await api("/api/browser/close", {}));
-    setNotice("ChatGPT browser closed.", "success");
+    setNotice(lastState && lastState.browserMode === "attached"
+      ? "Disconnected from Chrome/Edge. The external browser and its tabs remain open."
+      : "ChatGPT browser closed.", "success");
   } catch (error) {
     setNotice(error.message, "error");
   }
