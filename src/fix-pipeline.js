@@ -186,39 +186,82 @@ async function runValidationCommands(input) {
   if (!approvedIds.length) throw new Error("Select at least one validation command.");
   const selected = commands.filter(command => approvedIds.includes(command.id));
   if (selected.length !== approvedIds.length) throw new Error("One or more selected validation commands are not available.");
+  const timeoutMs = Number.isFinite(Number(input.timeoutMs))
+    ? Math.max(1000, Math.min(1800000, Math.round(Number(input.timeoutMs))))
+    : 600000;
+  const report = event => {
+    if (typeof input.onProgress !== "function") return;
+    try { input.onProgress({ at: new Date().toISOString(), ...event }); } catch {}
+  };
   const results = [];
-  for (const command of selected) {
+  report({ stage: "validation_start", status: "started", message: "Démarrage de " + selected.length + " vérification(s) autorisée(s)." });
+  for (let index = 0; index < selected.length; index++) {
+    const command = selected[index];
     if (command.unavailable) {
       results.push({ id: command.id, label: command.label, status: "unavailable", exitCode: null, output: "" });
+      report({ id: command.id, label: command.label, stage: "validation_skip", status: "unavailable", message: command.label + " est indisponible." });
       continue;
     }
     const started = Date.now();
     const windowsNpm = process.platform === "win32" && command.program === "npm";
     const program = windowsNpm ? "cmd.exe" : command.program;
     const args = windowsNpm ? ["/d", "/s", "/c", "npm.cmd " + command.args.map(value => JSON.stringify(value)).join(" ")] : command.args;
+    report({
+      id: command.id, label: command.label, index: index + 1, total: selected.length,
+      stage: "validation_command", status: "started",
+      message: "Vérification " + (index + 1) + "/" + selected.length + " : " + command.label + "."
+    });
+    let heartbeat;
     try {
-      const result = await execFileAsync(program, args, {
+      const execution = execFileAsync(program, args, {
         cwd: input.workspacePath,
-        timeout: 600000,
+        timeout: timeoutMs,
         maxBuffer: 8 * 1024 * 1024,
         windowsHide: true
       });
+      heartbeat = setInterval(() => {
+        report({
+          id: command.id, label: command.label, index: index + 1, total: selected.length,
+          stage: "validation_heartbeat", status: "running", elapsedMs: Date.now() - started,
+          message: command.label + " est toujours en cours (" + Math.round((Date.now() - started) / 1000) + " s)."
+        });
+      }, 5000);
+      if (heartbeat.unref) heartbeat.unref();
+      const result = await execution;
       results.push({ id: command.id, label: command.label, status: "passed", exitCode: 0, durationMs: Date.now() - started, output: String((result.stdout || "") + (result.stderr || "")).slice(-12000) });
+      report({
+        id: command.id, label: command.label, index: index + 1, total: selected.length,
+        stage: "validation_command", status: "passed", elapsedMs: Date.now() - started,
+        message: command.label + " a réussi."
+      });
     } catch (error) {
+      const timedOut = error.code === "ETIMEDOUT" || error.killed === true;
+      const status = timedOut ? "timeout" : "failed";
       results.push({
-        id: command.id,
-        label: command.label,
-        status: error.code === "ETIMEDOUT" ? "timeout" : "failed",
+        id: command.id, label: command.label, status,
         exitCode: Number.isInteger(error.code) ? error.code : null,
         durationMs: Date.now() - started,
         output: String((error.stdout || "") + "\n" + (error.stderr || "") + "\n" + (error.message || "")).slice(-12000)
       });
+      report({
+        id: command.id, label: command.label, index: index + 1, total: selected.length,
+        stage: "validation_command", status, elapsedMs: Date.now() - started,
+        message: timedOut
+          ? command.label + " a dépassé le délai maximal de " + Math.round(timeoutMs / 1000) + " s."
+          : command.label + " a échoué (" + (error.code || error.message || "erreur inconnue") + ")."
+      });
       break;
+    } finally {
+      if (heartbeat) clearInterval(heartbeat);
     }
   }
-  return { results, passed: results.length === selected.length && results.every(result => result.status === "passed"), finishedAt: new Date().toISOString() };
+  const passed = results.length === selected.length && results.every(result => result.status === "passed");
+  report({
+    stage: "validation_finished", status: passed ? "completed" : "failed",
+    message: passed ? "Toutes les vérifications autorisées ont réussi." : "La validation est terminée avec au moins un échec."
+  });
+  return { results, passed, finishedAt: new Date().toISOString() };
 }
-
 
 function parseChangedStatusFiles(output) {
   return String(output || "").split(/\r?\n/).filter(Boolean)

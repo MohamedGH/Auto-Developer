@@ -123,3 +123,13 @@ test("rejects unsupported extension browser channels", async () => {
   const { runner } = createRunner({ contexts: () => [], close: async () => {}, on() {} });
   await assert.rejects(() => runner.openBrowserExtension("firefox"), /supported Chromium browser/i);
 });
+
+test("beginRun clears a previous stop request before a new operation", async () => {
+  const { runner } = createRunner({ contexts: () => [], close: async () => {}, on() {} });
+  runner.stop();
+  assert.equal(runner.stopRequested, true);
+  runner.beginRun();
+  assert.equal(runner.stopRequested, false);
+  assert.equal(runner.pauseRequested, false);
+  await runner.checkpoint();
+});

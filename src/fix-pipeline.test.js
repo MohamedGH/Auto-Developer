@@ -13,7 +13,8 @@ const {
   applyRepairPatch,
   buildRepairPrompt,
   redactRepairOutput,
-  assertRepairPatchScope
+  assertRepairPatchScope,
+  runValidationCommands
 } = require("./fix-pipeline");
 
 test("extracts a marked unified patch and its file list", () => {
@@ -249,4 +250,35 @@ test("prevents automatic repair from changing tests or validation manifests", ()
   assert.throws(() => assertRepairPatchScope(["package.json"]), /cannot modify tests/);
   assert.throws(() => assertRepairPatchScope(["tests/auth/login.spec.ts"]), /cannot modify tests/);
   assert.deepEqual(assertRepairPatchScope(["src/auth/login.js"]), undefined);
+});
+
+test("reports progress for approved validation commands", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "auto-dev-validation-progress-"));
+  const events = [];
+  try {
+    const result = await runValidationCommands({
+      workspacePath: root,
+      commands: [{ id: "node:smoke", label: "node smoke", program: process.execPath, args: ["-e", "process.stdout.write('ok')"] }],
+      approvedIds: ["node:smoke"],
+      onProgress: event => events.push(event)
+    });
+    assert.equal(result.passed, true);
+    assert.ok(events.some(event => event.status === "started" && event.stage === "validation_command"));
+    assert.ok(events.some(event => event.status === "passed" && event.stage === "validation_command"));
+    assert.ok(events.some(event => event.stage === "validation_finished"));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test("times out an approved validation command instead of waiting indefinitely", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "auto-dev-validation-timeout-"));
+  try {
+    const result = await runValidationCommands({
+      workspacePath: root,
+      commands: [{ id: "node:hang", label: "node delayed", program: process.execPath, args: ["-e", "setTimeout(() => {}, 5000)"] }],
+      approvedIds: ["node:hang"],
+      timeoutMs: 100
+    });
+    assert.equal(result.passed, false);
+    assert.equal(result.results[0].status, "timeout");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });

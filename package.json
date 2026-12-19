@@ -1,8 +1,8 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.11.0",
+  "version": "1.12.0",
   "private": true,
-  "description": "ChatGPT-assisted project automation with Feature Development, automatic repair diagnostics and GitHub Actions verification",
+  "description": "Resilient ChatGPT-assisted project automation with watchdogs, bounded operations, progress reporting and Feature Development",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"

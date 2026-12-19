@@ -2,6 +2,7 @@ const $ = id => document.getElementById(id);
 let sessionToken = "";
 let lastState = null;
 let historyBusy = false;
+let stateRefreshBusy = false;
 
 const examples = [
   "Inspect this repository before changing anything. Identify its architecture, framework, main user workflows, existing tests, and the five most valuable improvements. Do not modify code in this analysis step. Return a prioritized implementation plan.",
@@ -23,10 +24,27 @@ function escapeHtml(value) {
 
 async function ensureSessionToken() {
   if (sessionToken) return;
-  const response = await fetch("/api/state", { cache: "no-store" });
-  const state = await response.json();
-  if (!response.ok || !state.sessionToken) throw new Error("Could not establish a local dashboard session.");
-  sessionToken = state.sessionToken;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch("/api/state", { cache: "no-store", signal: controller.signal });
+    const state = await response.json();
+    if (!response.ok || !state.sessionToken) throw new Error("Could not establish a local dashboard session.");
+    sessionToken = state.sessionToken;
+  } catch (error) {
+    if (error.name === "AbortError") throw new Error("Le serveur local ne répond pas. Vérifiez que le terminal Auto Developer est toujours ouvert.");
+    throw error;
+  } finally { clearTimeout(timeout); }
+}
+function requestTimeoutFor(url) {
+  if (/^\/api\/(features|analysis)\/prepare$/.test(url)) return 260000;
+  if (/^\/api\/(features|fixes)\/(checks|push)$/.test(url)) return 7200000;
+  if (/^\/api\/(features|fixes)\/repair-loop$/.test(url)) return 30000;
+  if (url === "/api/browser/open") return 260000;
+  if (url === "/api/browser/extension/connect") return 75000;
+  if (/^\/api\/browser\/(attach|extension\/select)$/.test(url)) return 35000;
+  if (url === "/api/features/workflow-status") return 45000;
+  return 45000;
 }
 
 async function api(url, body) {
@@ -34,16 +52,27 @@ async function api(url, body) {
   const isRead = body === undefined;
   const headers = sessionToken ? { "X-Auto-Developer-Token": sessionToken } : {};
   if (!isRead) headers["Content-Type"] = "application/json";
-  const response = await fetch(url, {
-    method: isRead ? "GET" : "POST",
-    headers,
-    cache: "no-store",
-    body: isRead ? undefined : JSON.stringify(body)
-  });
-  const data = await response.json().catch(() => ({}));
-  if (data.sessionToken) sessionToken = data.sessionToken;
-  if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ").");
-  return data;
+  const controller = new AbortController();
+  const timeoutMs = requestTimeoutFor(url);
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      method: isRead ? "GET" : "POST", headers, cache: "no-store",
+      signal: controller.signal,
+      body: isRead ? undefined : JSON.stringify(body)
+    });
+    const data = await response.json().catch(() => ({}));
+    if (data.sessionToken) sessionToken = data.sessionToken;
+    if (!response.ok) throw new Error(data.error || "Request failed (" + response.status + ").");
+    return data;
+  } catch (error) {
+    if (error.name === "AbortError") {
+      const minutes = Math.round(timeoutMs / 60000);
+      throw new Error("Délai maximal dépassé (" + minutes + " min) pendant " + url + ". Vérifiez l'état avant de relancer : l'opération côté serveur peut encore terminer.");
+    }
+    if (error instanceof TypeError) throw new Error("Connexion au serveur local perdue. L'état n'a pas été effacé : vérifiez le terminal puis actualisez.");
+    throw error;
+  } finally { clearTimeout(timeout); }
 }
 
 function setNotice(message, type) {
@@ -203,37 +232,887 @@ function renderFixPipeline(pipeline, queue) {
   if (document.activeElement !== $("pushConfirmation")) $("pushConfirmation").value = "";
   $("pushFixesBtn").disabled = !canPublish || $("pushConfirmation").value !== phrase;
   if (pipeline.status === "pushed" && pipeline.push) {
+    $("pushResult").innerHTML = 'Commit <code>' + escapeHtml(pipeline.push.commit) + '</code> pushed to <b>' + escapeHtml(pipeline.push.branch) + '</b>.';
+    $("pushFixesBtn").disabled = true;
+  } else {
+    $("pushResult").textContent = pipeline.pushError || "";
+  }
+}
+
+
+function renderAnalysis(analysis) {
+  const panel = $("analysisSummary");
+  const findingsPanel = $("findingsPanel");
+  if (!analysis) {
+    panel.hidden = true;
+    findingsPanel.hidden = true;
+    $("analysisState").textContent = "No repository scanned yet.";
+    $("queueAnalysisBtn").disabled = true;
+    return;
+  }
+
+  panel.hidden = false;
+  const summary = analysis.summary || {};
+  const stack = (summary.stack || []).join(", ") || "Unknown";
+  const counts = summary.heuristicCountsByCategory || {};
+  const detectorSummary = ["bugs", "security", "performance"]
+    .map(category => category + ": " + (counts[category] || 0))
+    .join(" · ");
+  const statusText = {
+    scanning: "Cloning and scanning repository…",
+    prepared: "Scan complete. Ready to send the audit to ChatGPT.",
+    queued: "Audit prompt is queued. Open ChatGPT and start the queue.",
+    review: "AI review complete. Select findings to build a correction queue.",
+    fixes_queued: "Correction queue created. Review the selected tasks below.",
+    unparsed: "ChatGPT answered, but the structured findings block could not be parsed.",
+    error: analysis.error || "Repository scan failed."
+  };
+  $("analysisState").textContent = statusText[analysis.status] || analysis.status || "Analysis available";
+  $("queueAnalysisBtn").disabled = analysis.status !== "prepared";
+  $("analysisSummary").innerHTML =
+    '<div class="analysis-metrics">' +
+      '<div><strong>' + escapeHtml(summary.fileCount || 0) + '</strong><span>Files inspected</span></div>' +
+      '<div><strong>' + escapeHtml(summary.contextFilesCount || 0) + '</strong><span>Files in AI context</span></div>' +
+      '<div><strong>' + escapeHtml((analysis.indicators || []).length) + '</strong><span>Static review leads</span></div>' +
+      '<div><strong>' + escapeHtml(summary.sensitiveFilesCount || 0) + '</strong><span>Credential files excluded</span></div>' +
+    '</div>' +
+    '<div class="analysis-meta"><b>' + escapeHtml(analysis.repository || analysis.repoUrl || "Repository") + '</b>' +
+      ' · branch ' + escapeHtml(analysis.branch || "default") + ' · ' + escapeHtml(stack) + '</div>' +
+    '<div class="analysis-meta"><b>Static signals v' + escapeHtml(summary.detectionVersion || "1") + ':</b> ' + escapeHtml(detectorSummary) +
+      ' · ' + escapeHtml(summary.heuristicFindingsCount || 0) + ' prioritized signal(s)</div>' +
+    (summary.truncated ? '<p class="analysis-warning">File scan reached its configured limit. Some files may not have been inspected.</p>' : '') +
+    (summary.skippedLarge ? '<p class="analysis-warning">' + escapeHtml(summary.skippedLarge) + ' large files were skipped.</p>' : '') +
+    (summary.skippedBudget ? '<p class="analysis-warning">' + escapeHtml(summary.skippedBudget) + ' files skipped to stay within the scan memory budget.</p>' : '') +
+    ((analysis.indicators || []).length ? '<details class="indicator-list"><summary>Static indicators requiring verification (' + analysis.indicators.length + ')</summary>' +
+      analysis.indicators.slice(0, 40).map(item =>
+        '<div class="indicator-item"><span class="task-status ' + escapeHtml(item.severity) + '">' + escapeHtml(item.severity) + '</span>' +
+        '<span><b>' + escapeHtml(item.title) + '</b><small>' + escapeHtml(item.category) + ' · confidence: ' + escapeHtml(item.confidence) + ' · ' + escapeHtml(item.file) + ':' + escapeHtml(item.line) + ' · ' + escapeHtml(item.note) + '</small></span></div>'
+      ).join("") + '</details>' : '<p class="analysis-meta">No static indicators detected. This does not prove that the repository is defect-free.</p>');
+
+  const findings = Array.isArray(analysis.findings) ? analysis.findings : [];
+  findingsPanel.hidden = !["review", "fixes_queued", "unparsed"].includes(analysis.status);
+  if (analysis.status === "unparsed") {
+    $("findingSummary").textContent = "Could not read the structured findings from ChatGPT. Open the completed analysis response above and run the audit prompt again, asking it to return the required AUTO_DEVELOPER_FINDINGS JSON block.";
+    $("findingsList").innerHTML = "";
+    $("buildFixQueueBtn").disabled = true;
+    return;
+  }
+  $("findingSummary").textContent = analysis.reportSummary || (findings.length + " actionable findings returned. Verify each finding before implementing it.");
+  renderFindings(findings);
+}
+
+function renderFindings(findings) {
+  const previouslySelected = new Set(
+    Array.from($("findingsList").querySelectorAll(".finding-checkbox:checked")).map(input => input.value)
+  );
+  const hasPreviousSelection = $("findingsList").querySelectorAll(".finding-checkbox").length > 0;
+  if (!findings.length) {
+    $("findingsList").innerHTML = '<div class="empty-state">No actionable findings were returned for this audit. Review the AI response and category coverage.</div>';
+    $("buildFixQueueBtn").disabled = true;
+    return;
+  }
+  $("findingsList").innerHTML = findings.map((finding, index) => {
+    const checked = hasPreviousSelection ? previouslySelected.has(finding.id) : true;
+    return '<label class="finding-card">' +
+      '<input class="finding-checkbox" type="checkbox" value="' + escapeHtml(finding.id) + '"' + (checked ? " checked" : "") + '>' +
+      '<span class="finding-body">' +
+        '<span class="finding-heading"><b>' + escapeHtml(finding.title) + '</b>' +
+          '<span class="task-status ' + escapeHtml(finding.severity) + '">' + escapeHtml(finding.severity) + '</span>' +
+        '</span>' +
+        '<span class="finding-tags"><i>' + escapeHtml(finding.category) + '</i><i>' + escapeHtml(finding.status) + '</i><i>confidence: ' + escapeHtml(finding.confidence) + '</i></span>' +
+        (finding.file ? '<span class="finding-location">' + escapeHtml(finding.file) + (finding.line ? ':' + escapeHtml(finding.line) : '') + '</span>' : '') +
+        '<span class="finding-description">' + escapeHtml(finding.impact || finding.recommendation || finding.evidence || "No description supplied.") + '</span>' +
+        (finding.evidence ? '<span class="finding-evidence">' + escapeHtml(finding.evidence) + '</span>' : '') +
+      '</span></label>';
+  }).join("");
+  updateSelectedFindingCount();
+}
+
+function updateSelectedFindingCount() {
+  const count = $("findingsList").querySelectorAll(".finding-checkbox:checked").length;
+  $("buildFixQueueBtn").disabled = count === 0;
+  $("buildFixQueueBtn").textContent = count ? "Build correction queue (" + count + ")" : "Build correction queue";
+}
+
+function isChatGptTab(tab) {
+  try {
+    const url = new URL(tab.url || "");
+    return url.hostname === "chatgpt.com" || url.hostname.endsWith(".chatgpt.com");
+  } catch {
+    return false;
+  }
+}
+
+function rememberedTabIndex(tabs) {
+  const remembered = lastState && lastState.lastBrowserTab;
+  if (!remembered || !remembered.url) return -1;
+  const exact = tabs.findIndex(tab => tab.url === remembered.url);
+  if (exact >= 0) return exact;
+  try {
+    const oldUrl = new URL(remembered.url);
+    const oldPath = oldUrl.pathname.replace(/\/$/, "");
+    return tabs.findIndex(tab => {
+      try {
+        const url = new URL(tab.url || "");
+        return url.hostname === oldUrl.hostname && url.pathname.replace(/\/$/, "") === oldPath;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return -1;
+  }
+}
+
+function populateChatGptTabs(tabs, options = {}) {
+  const select = $("browserTabSelect");
+  const chatTabs = tabs.filter(isChatGptTab);
+  select.innerHTML = "";
+  if (!chatTabs.length) {
+    select.add(new Option("No ChatGPT tabs found", ""));
+    select.disabled = true;
+    $("connectBrowserTabBtn").disabled = true;
+    setNotice("No ChatGPT tab was detected. Open a conversation on chatgpt.com and run detection again.", "warning");
+    return 0;
+  }
+  chatTabs.forEach(tab => {
+    const label = (tab.title || "ChatGPT") + " — " + (tab.url || "");
+    select.add(new Option(label, tab.contextIndex + ":" + tab.pageIndex));
+  });
+  const rememberedIndex = rememberedTabIndex(chatTabs);
+  if (rememberedIndex >= 0) {
+    select.selectedIndex = rememberedIndex;
+    setNotice("Last selected ChatGPT tab restored automatically.", "success");
+  } else {
+    select.selectedIndex = 0;
+    setNotice(chatTabs.length + " ChatGPT tab(s) detected. The first available tab is selected.", "success");
+  }
+  select.disabled = false;
+  $("connectBrowserTabBtn").disabled = false;
+  return chatTabs.length;
+}
+
+function render(state) {
+  lastState = state;
+  if (state.lastBrowserTab) {
+    if (state.lastBrowserTab.mode === "extension" && state.lastBrowserTab.channel) {
+      $("browserExtensionChannel").value = state.lastBrowserTab.channel;
+    }
+    if (state.lastBrowserTab.mode === "cdp" && state.lastBrowserTab.endpoint) {
+      $("cdpEndpoint").value = state.lastBrowserTab.endpoint;
+    }
+  }
+  const queue = state.queue || [];
+  const completed = queue.filter(item => item.status === "completed").length;
+  const pending = queue.filter(item => item.status === "pending").length;
+  const failed = queue.filter(item => item.status === "error").length;
+  const active = ["running", "paused", "stopping"].includes(state.status);
+
+  $("status").textContent = String(state.status || "idle").toUpperCase();
+  $("statusDot").className = "status-dot " + (state.status || "idle");
+  $("queueCount").textContent = queue.length + (queue.length === 1 ? " prompt" : " prompts");
+  $("progress").innerHTML = completed + ' <span>/ ' + queue.length + '</span>';
+  $("progressBar").style.width = (queue.length ? Math.min(100, completed / queue.length * 100) : 0) + "%";
+  $("pendingCount").textContent = pending;
+  $("completedCount").textContent = completed;
+  $("failedCount").textContent = failed;
+  $("current").textContent = state.currentPrompt || "—";
+  $("error").textContent = state.lastError || "—";
+  $("started").textContent = state.startedAt ? new Date(state.startedAt).toLocaleString() : "—";
+
+  const browserStatus = state.browserStatus || "closed";
+  $("browserStatus").textContent = browserStatus === "ready" ? (["attached","extension"].includes(state.browserMode) ? "Existing browser connected" : "ChatGPT ready") :
+    browserStatus === "selecting" ? "Choose a shared tab…" :
+    browserStatus === "opening" ? "Opening browser…" :
+    browserStatus === "error" ? "Browser error" : "Browser closed";
+  $("openBrowserBtn").disabled = active || ["opening","selecting","ready"].includes(browserStatus);
+  $("closeBrowserBtn").disabled = active || !["ready","selecting"].includes(browserStatus);
+  $("startBtn").disabled = active || !queue.length || browserStatus !== "ready" || failed > 0;
+  $("pauseBtn").disabled = state.status !== "running";
+  $("resumeBtn").disabled = state.status !== "paused";
+  $("stopBtn").disabled = !["running", "paused"].includes(state.status);
+  $("retryBtn").disabled = failed === 0 || active;
+
+  if (state.settings) {
+    if (document.activeElement !== $("timeout")) $("timeout").value = Math.round(state.settings.responseTimeoutMs / 60000 * 10) / 10;
+    if (document.activeElement !== $("delay")) $("delay").value = state.settings.betweenPromptsMs / 1000;
+    if (document.activeElement !== $("stableChecks")) $("stableChecks").value = state.settings.stableChecks;
+  }
+  renderQueue(queue);
+  renderAnalysis(state.analysis);
+  renderFixPipeline(state.analysis && state.analysis.patchPipeline, queue);
+  renderFeatureProject(state.featureProject, queue);
+  const operation = state.activeOperation;
+  const operationBanner = $("operationBanner");
+  if (operation && operation.status === "running") {
+    const ageSeconds = operation.lastProgressAt
+      ? Math.max(0, Math.floor((Date.now() - new Date(operation.lastProgressAt).getTime()) / 1000))
+      : 0;
+    operationBanner.hidden = false;
+    operationBanner.className = "operation-banner " + (ageSeconds > 45 ? "stale" : "active");
+    operationBanner.textContent = (operation.label || "Opération en cours") + " · " +
+      (operation.message || operation.stage || "Traitement en cours") +
+      (ageSeconds > 45 ? " · Aucune progression récente (" + ageSeconds + " s). Le délai de sécurité reste actif." : "");
+  } else {
+    operationBanner.hidden = true;
+    operationBanner.textContent = "";
+  }
+
+  if (browserStatus === "ready" && state.status === "idle") {
+    setNotice("ChatGPT is ready. Select the conversation in the browser, then start the queue.", "success");
+  } else if (state.status === "error" && state.lastError) {
+    setNotice(state.lastError, "error");
+  } else if (state.status === "completed") {
+    setNotice("All queued instructions have completed. Review the responses below before starting another queue.", "success");
+  } else if (state.status === "stopping") {
+    setNotice("Stop requested. The current step is being safely interrupted.", "warning");
+  }
+}
+
+async function refreshState() {
+  if (stateRefreshBusy) return;
+  stateRefreshBusy = true;
+  try { render(await api("/api/state")); }
+  catch (error) { setNotice(error.message || "Connexion au serveur local perdue. Le tableau de bord réessaiera automatiquement.", "error"); }
+  finally { stateRefreshBusy = false; }
+}
+
+async function refreshHistory() {
+  if (historyBusy) return;
+  historyBusy = true;
+  try {
+    const rows = await api("/api/history");
+    $("history").innerHTML = rows.length ? rows.map(row => {
+      const isError = /error|blocked|failed|interrupted|stopped/i.test(String(row.type || ""));
+      const summary = row.prompt || row.response || row.message ||
+        (row.completed || row.count ? String(row.completed || row.count) : "");
+      const metadata = [
+        row.stage ? "Étape : " + row.stage : "",
+        row.code ? "Diagnostic : " + row.code : "",
+        Number.isInteger(row.iteration) ? "Tentative " + row.iteration : ""
+      ].filter(Boolean).join(" · ");
+      return '<article class="history-item"><div class="history-top"><time>' +
+        escapeHtml(new Date(row.at).toLocaleString()) + '</time><span class="task-status ' +
+        (isError ? "error" : "completed") + '">' + escapeHtml(row.type || "event") +
+        '</span></div>' + (metadata ? '<small class="history-meta">' + escapeHtml(metadata) + '</small>' : '') +
+        '<p>' + escapeHtml(String(summary).slice(0, 2400)) + '</p>' +
+        (row.action ? '<small class="history-action">Action : ' + escapeHtml(row.action) + '</small>' : '') +
+        '</article>';
+    }).join("") : '<div class="empty-state">No activity yet.</div>';
+  } catch (error) {
+    console.error(error);
+  } finally {
+    historyBusy = false;
+  }
+}
+
+$("prompts").addEventListener("input", () => {
+  const prompts = parsePrompts($("prompts").value);
+  $("promptMeta").textContent = prompts.length + " instructions · " + $("prompts").value.length + " characters";
+});
+
+$("exampleBtn").addEventListener("click", () => {
+  $("prompts").value = examples.join("\n---\n");
+  $("prompts").dispatchEvent(new Event("input"));
+});
+
+$("saveBtn").addEventListener("click", async () => {
+  try {
+    const result = await api("/api/queue", { prompts: parsePrompts($("prompts").value) });
+    render(result);
+    setNotice("Queue loaded and saved locally. Open ChatGPT when ready.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("openBrowserBtn").addEventListener("click", async () => {
+  $("openBrowserBtn").disabled = true;
+  setNotice("Opening Chromium. Sign in normally if requested; this may take a little while.", "info");
+  try {
+    render(await api("/api/browser/open", {}));
+    setNotice("ChatGPT is ready. Select the conversation you want to continue before starting.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  }
+});
+
+$("connectExtensionBtn").addEventListener("click", async () => {
+  $("connectExtensionBtn").disabled = true;
+  setNotice("Opening the Playwright Extension connection. In the browser prompt, approve Auto Developer and share the ChatGPT tab.", "info");
+  try {
+    const result = await api("/api/browser/extension/connect", { channel: $("browserExtensionChannel").value });
+    render(result.state);
+    const chatCount = populateChatGptTabs(result.tabs);
+    if (chatCount) {
+      setNotice("The extension shared " + chatCount + " ChatGPT tab(s). The last selected conversation is restored when available.", "success");
+    }
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  } finally {
+    $("connectExtensionBtn").disabled = false;
+  }
+});
+
+$("findBrowserTabsBtn").addEventListener("click", async () => {
+  const endpoint = $("cdpEndpoint").value.trim();
+  $("findBrowserTabsBtn").disabled = true;
+  $("browserTabSelect").disabled = true;
+  $("connectBrowserTabBtn").disabled = true;
+  $("browserTabSelect").innerHTML = '<option value="">Searching for browser tabs…</option>';
+  try {
+    const result = await api("/api/browser/tabs", { endpoint });
+    const chatCount = populateChatGptTabs(result.tabs);
+    if (chatCount) setNotice(chatCount + " ChatGPT tab(s) detected. The last selected conversation is restored when available.", "success");
+  } catch (error) {
+    $("browserTabSelect").innerHTML = '<option value="">Could not find tabs</option>';
+    setNotice(error.message, "error");
+  } finally {
+    $("findBrowserTabsBtn").disabled = false;
+  }
+});
+
+$("connectBrowserTabBtn").addEventListener("click", async () => {
+  const selection = $("browserTabSelect").value;
+  if (!selection) return;
+  const [contextIndex, pageIndex] = selection.split(":").map(Number);
+  $("connectBrowserTabBtn").disabled = true;
+  try {
+    const useExtension = lastState && lastState.browserMode === "extension" && lastState.browserStatus === "selecting";
+    const result = await api(useExtension ? "/api/browser/extension/select" : "/api/browser/attach", {
+      ...(useExtension
+        ? { channel: $("browserExtensionChannel").value }
+        : { endpoint: $("cdpEndpoint").value.trim() }),
+      contextIndex,
+      pageIndex
+    });
+    render(result);
+    setNotice("Connected to the selected ChatGPT tab. Auto Developer will use this conversation; disconnecting will not close Chrome or Edge.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  } finally {
+    $("connectBrowserTabBtn").disabled = false;
+  }
+});
+
+$("closeBrowserBtn").addEventListener("click", async () => {
+  try {
+    render(await api("/api/browser/close", {}));
+    setNotice(lastState && ["attached","extension"].includes(lastState.browserMode)
+      ? "Disconnected from Chrome/Edge. The external browser and its tabs remain open."
+      : "ChatGPT browser closed.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("startBtn").addEventListener("click", async () => {
+  try {
+    render(await api("/api/start", {}));
+    setNotice("Queue started. The next prompt will wait for the current response to finish.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("pauseBtn").addEventListener("click", async () => {
+  try { render(await api("/api/pause", {})); }
+  catch (error) { setNotice(error.message, "error"); }
+});
+
+$("resumeBtn").addEventListener("click", async () => {
+  try { render(await api("/api/resume", {})); }
+  catch (error) { setNotice(error.message, "error"); }
+});
+
+$("stopBtn").addEventListener("click", async () => {
+  if (!confirm("Stop the automation? The current prompt may already have been submitted.")) return;
+  try { render(await api("/api/stop", {})); }
+  catch (error) { setNotice(error.message, "error"); }
+});
+
+$("retryBtn").addEventListener("click", async () => {
+  try {
+    render(await api("/api/retry", {}));
+    setNotice("Failed step reset. Verify the conversation before starting again to avoid duplicate work.", "warning");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("settingsBtn").addEventListener("click", async () => {
+  try {
+    render(await api("/api/settings", {
+      responseTimeoutMs: Number($("timeout").value) * 60000,
+      betweenPromptsMs: Number($("delay").value) * 1000,
+      stableChecks: Number($("stableChecks").value)
+    }));
+    setNotice("Settings saved.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("exportBtn").addEventListener("click", async () => {
+  try {
+    await ensureSessionToken();
+    const response = await fetch("/api/report", {
+      headers: { "X-Auto-Developer-Token": sessionToken },
+      cache: "no-store"
+    });
+    if (!response.ok) throw new Error("Could not export the report.");
+    const blob = await response.blob();
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "auto-developer-report.json";
+    anchor.click();
+    URL.revokeObjectURL(url);
+    setNotice("Run report exported.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+
+
+$("selectAllCategories").addEventListener("click", () => {
+  document.querySelectorAll(".analysis-category").forEach(input => { input.checked = true; });
+});
+
+$("prepareAnalysisBtn").addEventListener("click", async () => {
+  const categories = Array.from(document.querySelectorAll(".analysis-category:checked")).map(input => input.value);
+  if (!categories.length) {
+    setNotice("Select at least one analysis area.", "warning");
+    return;
+  }
+  $("prepareAnalysisBtn").disabled = true;
+  $("analysisState").textContent = "Cloning and scanning repository…";
+  try {
+    const result = await api("/api/analysis/prepare", {
+      repoUrl: $("repoUrl").value.trim(),
+      branch: $("repoBranch").value.trim(),
+      categories
+    });
+    render(result);
+    setNotice("Repository scan prepared. Review the scan summary, then add the audit prompt to the ChatGPT queue.", "success");
+  } catch (error) {
+    $("analysisState").textContent = "Scan failed.";
+    setNotice(error.message, "error");
+  } finally {
+    $("prepareAnalysisBtn").disabled = false;
+  }
+});
+
+$("queueAnalysisBtn").addEventListener("click", async () => {
+  try {
+    const result = await api("/api/analysis/queue", {});
+    render(result);
+    setNotice("The guided repository audit was added to the queue. Open ChatGPT, choose a conversation, then start.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("findingsList").addEventListener("change", event => {
+  if (event.target.classList.contains("finding-checkbox")) updateSelectedFindingCount();
+});
+
+$("buildFixQueueBtn").addEventListener("click", async () => {
+  const findingIds = Array.from($("findingsList").querySelectorAll(".finding-checkbox:checked")).map(input => input.value);
+  if (!findingIds.length) return;
+  if (!confirm("Replace the current queue with " + findingIds.length + " selected correction task(s)?")) return;
+  try {
+    const result = await api("/api/analysis/fixes", { findingIds });
+    render(result);
+    setNotice("Correction queue created from the selected findings. Review the tasks, then start the queue.", "success");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+
+
+$("queueList").addEventListener("change", event => {
+  if (event.target.classList.contains("patch-checkbox")) {
+    renderFixPipeline(lastState && lastState.analysis && lastState.analysis.patchPipeline, lastState && lastState.queue);
+  }
+});
+
+$("applyPatchesBtn").addEventListener("click", async () => {
+  const itemIds = Array.from($("queueList").querySelectorAll(".patch-checkbox:checked")).map(input => input.value);
+  if (!itemIds.length) return;
+  if (!confirm("Apply " + itemIds.length + " selected unified patch(es) to the local repository clone? The application will check file paths and patch applicability first.")) return;
+  try {
+    const result = await api("/api/fixes/apply", { itemIds });
+    render(result);
+    setNotice("Selected patches applied to the local clone. Review the file list and run the detected checks.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("runChecksBtn").addEventListener("click", async () => {
+  const commands = (lastState && lastState.analysis && lastState.analysis.patchPipeline && lastState.analysis.patchPipeline.availableChecks) || [];
+  const labels = commands.filter(command => !command.unavailable).map(command => command.label);
+  if (!labels.length) return;
+  if (!confirm("These project-defined commands may execute repository code:\n\n" + labels.join("\n") + "\n\nRun all listed checks now?")) return;
+  try {
+    const result = await api("/api/fixes/checks", { confirm: true, commandIds: commands.filter(command => !command.unavailable).map(command => command.id) });
+    render(result);
+    setNotice(result.analysis.patchPipeline.testsPassed ? "All selected checks passed." : "Validation failed. Review each command's output before proceeding.", result.analysis.patchPipeline.testsPassed ? "success" : "error");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  }
+});
+
+$("repairLoopConsent").addEventListener("change", () => {
+  if (lastState && lastState.analysis) renderFixPipeline(lastState.analysis.patchPipeline, lastState.queue);
+});
+
+$("repairLoopMax").addEventListener("change", () => {
+  if (lastState && lastState.analysis) renderFixPipeline(lastState.analysis.patchPipeline, lastState.queue);
+});
+
+$("repairLoopBtn").addEventListener("click", async () => {
+  if (!$("repairLoopConsent").checked) return;
+  const maxIterations = Number($("repairLoopMax").value);
+  const accepted = confirm(
+    "Start up to " + maxIterations + " automatic repair attempt(s)?\n\n" +
+    "The failed test output will be sent to the active ChatGPT conversation. Each returned diff will be checked against protected paths and the current workspace, applied to this local clone, then the previously authorized test commands will run again.\n\n" +
+    "No commit or GitHub push will happen automatically."
+  );
+  if (!accepted) return;
+  $("repairLoopBtn").disabled = true;
+  try {
+    const result = await api("/api/fixes/repair-loop", { confirm: true, maxIterations });
+    $("repairLoopConsent").checked = false;
+    render(result);
+    setNotice("Automatic repair started. The dashboard will update after each patch and test run.", "info");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  }
+});
+
+$("skipChecksBtn").addEventListener("click", async () => {
+  if (!confirm("No automated validation command was detected. Accept the risk of publishing without automated tests?")) return;
+  try {
+    const result = await api("/api/fixes/checks", { confirm: true, skipNoChecks: true, confirmation: "I ACCEPT NO AUTOMATED TESTS" });
+    render(result);
+    setNotice("No-tests override recorded. Publication still requires typing the exact branch confirmation.", "warning");
+  } catch (error) {
+    setNotice(error.message, "error");
+  }
+});
+
+$("pushConfirmation").addEventListener("input", () => {
+  const pipeline = lastState && lastState.analysis && lastState.analysis.patchPipeline;
+  const branch = (lastState && lastState.analysis && lastState.analysis.branch) || "main";
+  const expected = pipeline && pipeline.status === "checks_skipped" ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
+  $("pushFixesBtn").disabled = $("pushConfirmation").value !== expected || !pipeline || !["checks_passed","checks_skipped"].includes(pipeline.status);
+});
+
+$("pushFixesBtn").addEventListener("click", async () => {
+  const pipeline = lastState && lastState.analysis && lastState.analysis.patchPipeline;
+  if (!pipeline) return;
+  const branch = lastState.analysis.branch || "main";
+  const expected = pipeline.status === "checks_skipped" ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
+  if ($("pushConfirmation").value !== expected) {
+    setNotice("The confirmation phrase does not match the target branch.", "warning");
+    return;
+  }
+  if (!confirm("Commit the selected local changes and push them directly to " + branch + "? The remote branch will be checked against the analyzed base commit first.")) return;
+  $("pushFixesBtn").disabled = true;
+  try {
+    const result = await api("/api/fixes/push", { confirmation: expected });
+    render(result);
+    setNotice("Validated changes were committed and pushed to " + branch + ".", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
+  }
+});
+
+$("refreshBtn").addEventListener("click", refreshHistory);
+refreshState().then(refreshHistory);
+setInterval(refreshState, 1600);
+setInterval(refreshHistory, 8000);
+window.addEventListener("error", event => {
+  const message = event && event.message ? event.message : "Erreur JavaScript inconnue.";
+  setNotice("Erreur de l'interface : " + message + ". Actualisez la page si le problème persiste.", "error");
+});
+window.addEventListener("unhandledrejection", event => {
+  const reason = event && event.reason;
+  const message = reason && reason.message ? reason.message : String(reason || "Erreur asynchrone inconnue.");
+  setNotice("Opération interrompue : " + message, "error");
+});
+
+
+
+function renderFeatureProject(project, queue) {
+  const summary = $("featureProjectSummary");
+  const planArea = $("featurePlanArea");
+  const implementationArea = $("featureImplementationArea");
+  const remoteArea = $("featureRemoteArea");
+  if (!project) {
+    summary.hidden = true; planArea.hidden = true; implementationArea.hidden = true; remoteArea.hidden = true;
+    return;
+  }
+  summary.hidden = false;
+  const localNew = project.mode === "local_new";
+  summary.innerHTML =
+    '<div class="analysis-metrics">' +
+      '<div><strong>' + escapeHtml((project.features || []).length) + '</strong><span>Requested features</span></div>' +
+      '<div><strong>' + escapeHtml(project.summary && project.summary.fileCount || 0) + '</strong><span>Project files inspected</span></div>' +
+      '<div><strong>' + escapeHtml(project.summary && project.summary.contextFilesCount || 0) + '</strong><span>Files sent as context</span></div>' +
+      '<div><strong>' + escapeHtml((project.summary && project.summary.sensitiveFilesCount) || 0) + '</strong><span>Sensitive files excluded</span></div>' +
+    '</div>' +
+    '<div class="analysis-meta"><b>' + escapeHtml(project.repository || project.name || "Project") + '</b> · ' +
+      (localNew ? 'new local Git project' : 'existing repository') + ' · branch ' + escapeHtml(project.branch || "main") +
+      ' · ' + escapeHtml((project.summary && project.summary.stack || []).join(", ") || "Stack not identified") + '</div>' +
+    (project.baseCommit ? '<div class="analysis-meta">Base commit: <code>' + escapeHtml(project.baseCommit.slice(0, 12)) + '</code></div>' : '') +
+    (project.error ? '<p class="analysis-warning">' + escapeHtml(project.error) + '</p>' : '');
+
+  const planReady = project.planStatus === "ready";
+  planArea.hidden = !project.planResponse && !["queued", "running", "error"].includes(project.planStatus);
+  $("featurePlanStatus").textContent = project.planStatus === "ready"
+    ? "Plan received. Review the ChatGPT response and build the implementation queue when ready."
+    : project.planStatus === "running" ? "ChatGPT is analyzing the repository and preparing the feature plan."
+      : project.planStatus === "queued" ? "Project prepared. Connect ChatGPT, then start the queue to generate the plan."
+        : project.planStatus === "error" ? "The feature planning step failed. Review the queue error and retry."
+          : "Feature plan status: " + (project.planStatus || project.status);
+  $("buildFeatureQueueBtn").disabled = !planReady || ["running", "paused", "stopping"].includes(lastState && lastState.status);
+  $("featurePlanResponse").textContent = project.planResponse || "";
+  $("featurePlanResponseDetails").hidden = !project.planResponse;
+  $("featureItems").innerHTML = (project.features || []).map(feature =>
+    '<div class="feature-item"><span class="task-status ' + escapeHtml(feature.status || "pending") + '">' +
+    escapeHtml(String(feature.status || "requested").replace(/_/g, " ")) + '</span><span><b>' +
+    escapeHtml(feature.title) + '</b><small>' + escapeHtml(feature.priority) + ' · ' +
+    escapeHtml(feature.description) + '</small></span></div>'
+  ).join("");
+
+  remoteArea.hidden = !localNew;
+  $("featureRemoteStatus").textContent = project.remoteUrl
+    ? "GitHub remote attached: " + project.remoteUrl
+    : "No GitHub remote attached yet. Create an empty GitHub repository before attaching it.";
+  if (project.remoteUrl && document.activeElement !== $("featureRemoteUrlAfter")) $("featureRemoteUrlAfter").value = project.remoteUrl;
+
+  const featureItems = (queue || []).filter(item => item.kind === "feature");
+  const patchBoxes = Array.from($("featurePatchList").querySelectorAll(".feature-patch-checkbox"));
+  const selectedPatches = new Set(patchBoxes.filter(input => input.checked).map(input => input.value));
+  implementationArea.hidden = !featureItems.length && !project.pipeline;
+  $("featurePatchList").innerHTML = featureItems.length ? featureItems.map(item => {
+    const feature = (project.features || []).find(entry => entry.id === item.featureId);
+    const canApply = item.status === "completed" && item.patchStatus === "ready";
+    return '<label class="feature-patch-row"><input class="feature-patch-checkbox" type="checkbox" value="' + escapeHtml(item.id) + '"' +
+      (selectedPatches.has(item.id) ? " checked" : "") + (!canApply ? " disabled" : "") + '>' +
+      '<span><b>' + escapeHtml(feature ? feature.title : item.label) + '</b><small>' +
+      escapeHtml(canApply ? (item.patchFiles || []).join(", ") : (item.patchError || item.error || item.status)) +
+      '</small></span><i class="task-status ' + (canApply ? "completed" : escapeHtml(item.status)) + '">' +
+      escapeHtml(item.patchStatus || item.status) + '</i></label>';
+  }).join("") : '<div class="empty-state">No implementation tasks yet. Complete the plan and generate the task queue.</div>';
+  const selectedCount = $("featurePatchList").querySelectorAll(".feature-patch-checkbox:checked").length;
+  $("featurePatchCount").textContent = selectedCount + " valid patch(es) selected";
+  $("applyFeaturePatchesBtn").disabled = selectedCount === 0 || Boolean(project.pipeline) ||
+    ["running", "paused", "stopping"].includes(lastState && lastState.status);
+
+  const pipeline = project.pipeline;
+  if (!pipeline) {
+    $("featurePipelineBadge").textContent = "Awaiting patches";
+    $("featurePatchStatus").textContent = "Run the implementation tasks in ChatGPT. Review patch responses and select valid patches to apply.";
+    $("featureChangedFiles").innerHTML = "";
+    $("featureValidationArea").hidden = true; $("featurePublishArea").hidden = true;
+    return;
+  }
+  $("featurePipelineBadge").textContent = String(pipeline.status || "pending").replace(/_/g, " ");
+  $("featurePatchStatus").textContent = pipeline.status === "pushed" && pipeline.push
+    ? "Published commit " + pipeline.push.commit + " to " + pipeline.push.branch + "."
+    : pipeline.pushError || pipeline.checkError || "Feature patch pipeline: " + pipeline.status;
+  $("featureChangedFiles").innerHTML = (pipeline.changedFiles || []).map(file =>
+    '<div class="pipeline-file"><span class="task-status completed">changed</span><code>' + escapeHtml(file) + '</code></div>'
+  ).join("");
+  const showValidation = ["applied", "checks_failed", "checks_passed", "checks_skipped", "pushed"].includes(pipeline.status);
+  $("featureValidationArea").hidden = !showValidation;
+  const commands = (pipeline.availableChecks || []).filter(command => !command.unavailable);
+  $("featureValidationCommands").innerHTML = commands.length
+    ? commands.map(command => '<div class="validation-command"><icon name="terminal" size="xs"></icon><code>' + escapeHtml(command.label) + '</code></div>').join("")
+    : '<div class="empty-state">No recognized test, lint, type-check or build command was found.</div>';
+  $("runFeatureChecksBtn").hidden = commands.length === 0 || !["applied", "checks_failed"].includes(pipeline.status);
+  $("runFeatureChecksBtn").disabled = Boolean(lastState && lastState.activeOperation && lastState.activeOperation.status === "running");
+  $("featureNoChecksArea").hidden = commands.length > 0 || !["applied", "checks_failed"].includes(pipeline.status);
+  $("featureValidationResults").innerHTML = (pipeline.checkResults || []).map(result =>
+    '<div class="validation-result"><span class="task-status ' + (result.status === "passed" ? "completed" : "error") + '">' +
+    escapeHtml(result.status) + '</span><b>' + escapeHtml(result.label) + '</b>' +
+    (result.output ? '<details><summary>Show output</summary><pre>' + escapeHtml(result.output) + '</pre></details>' : '') +
+    '</div>'
+  ).join("");
+
+  const repairLoop = pipeline.repairLoop || null;
+  const repairRunning = Boolean(repairLoop && repairLoop.status === "running");
+  const showRepairLoop = pipeline.status === "checks_failed" || Boolean(repairLoop);
+  $("featureRepairLoopSection").hidden = !showRepairLoop;
+
+  const repairBusy = Boolean(lastState && (["running", "paused", "stopping"].includes(lastState.status) || (lastState.activeOperation && lastState.activeOperation.status === "running")));
+  const consentGiven = $("featureRepairConsent").checked;
+  const browserReady = Boolean(lastState && lastState.browserStatus === "ready");
+  const approvedChecks = Array.isArray(pipeline.approvedCheckIds) && pipeline.approvedCheckIds.length > 0;
+  const hasPatchBaseline = Array.isArray(pipeline.changedFiles) && pipeline.changedFiles.length > 0 &&
+    pipeline.fileHashes && pipeline.changedFiles.every(file => Boolean(pipeline.fileHashes[file]));
+  const failedChecksAvailable = Array.isArray(pipeline.checkResults) &&
+    pipeline.checkResults.some(result => result && result.status !== "passed");
+  const preflight = [];
+  if (pipeline.status !== "checks_failed" || pipeline.testsPassed !== false) {
+    preflight.push({ code: "VALIDATION_NOT_FAILED", severity: "error", message: "La validation ne présente pas d'échec exploitable.", action: "Relancez les vérifications Feature Development." });
+  }
+  if (!failedChecksAvailable) {
+    preflight.push({ code: "FAILED_CHECK_OUTPUT_MISSING", severity: "error", message: "La sortie d'au moins une commande en échec manque.", action: "Relancez les vérifications pour capturer leur sortie." });
+  }
+  if (!approvedChecks) {
+    preflight.push({ code: "APPROVED_CHECKS_MISSING", severity: "error", message: "Aucune commande de validation autorisée n'est enregistrée.", action: "Relancez les vérifications et confirmez leur exécution." });
+  }
+  if (!hasPatchBaseline) {
+    preflight.push({ code: "PATCH_BASELINE_MISSING", severity: "error", message: "Le référentiel d'intégrité des fichiers modifiés est incomplet.", action: "Réappliquez les patches puis relancez les vérifications." });
+  }
+  if (!browserReady) {
+    preflight.push({ code: "CHATGPT_SESSION_NOT_READY", severity: "error", message: "La session ChatGPT ou la conversation cible n'est pas prête.", action: "Ouvrez ChatGPT, connectez-vous et sélectionnez la conversation à utiliser." });
+  }
+  if (repairBusy) {
+    preflight.push({ code: "AUTOMATION_BUSY", severity: "error", message: "Une autre automation est en cours.", action: "Arrêtez-la ou attendez sa fin avant de lancer la réparation." });
+  }
+  if (!consentGiven) {
+    preflight.push({ code: "CONSENT_REQUIRED", severity: "warning", message: "Votre autorisation explicite est requise.", action: "Cochez l'autorisation d'envoyer les sorties de tests à ChatGPT et d'appliquer les patches." });
+  }
+
+  $("featureRepairConsent").disabled = repairRunning || pipeline.testsPassed === true;
+  $("featureRepairMax").disabled = repairRunning || pipeline.testsPassed === true;
+  $("featureRepairBtn").hidden = !showRepairLoop || repairRunning || pipeline.testsPassed === true;
+  $("featureRepairBtn").disabled = !showRepairLoop || repairRunning || pipeline.testsPassed === true ||
+    preflight.some(item => item.severity === "error" || item.code === "CONSENT_REQUIRED");
+  $("featureRepairPreflight").innerHTML = repairRunning
+    ? '<div class="repair-diagnostic info"><b>Diagnostic en cours</b><p>Les prérequis ont été validés. Consultez la dernière étape ci-dessous.</p></div>'
+    : preflight.length
+      ? '<div class="repair-diagnostic-heading">Conditions de démarrage</div>' + preflight.map(item =>
+          '<div class="repair-diagnostic ' + escapeHtml(item.severity) + '"><b>' + escapeHtml(item.code) + ' · ' +
+          escapeHtml(item.message) + '</b><small>Action : ' + escapeHtml(item.action) + '</small></div>'
+        ).join("")
+      : '<div class="repair-diagnostic success"><b>Prérequis validés</b><small>La réparation peut démarrer après confirmation finale.</small></div>';
+
+  const lastAttempt = repairLoop && Array.isArray(repairLoop.iterations) ? repairLoop.iterations[repairLoop.iterations.length - 1] : null;
+  const lastEvent = lastAttempt && Array.isArray(lastAttempt.events) ? lastAttempt.events[lastAttempt.events.length - 1] : null;
+  $("featureRepairStatus").textContent = repairLoop
+    ? (repairRunning
+      ? "Tentative " + (repairLoop.currentIteration || 1) + "/" + repairLoop.maxIterations + " · " +
+        (lastEvent ? lastEvent.message : "La réparation automatique est en cours.")
+      : [repairLoop.summary || repairLoop.error || ("Statut de la réparation : " + repairLoop.status),
+         repairLoop.nextAction ? "Action suivante : " + repairLoop.nextAction : ""].filter(Boolean).join(" "))
+    : "La dernière validation a échoué. Consultez les prérequis, choisissez le nombre de tentatives et donnez votre autorisation.";
+
+  function renderRepairEvents(events) {
+    return (events || []).map(event =>
+      '<div class="repair-event ' + escapeHtml(event.severity || event.status || "info") + '">' +
+      '<div><b>' + escapeHtml(event.stage || "Étape") + '</b><span>' + escapeHtml(event.code || event.status || "") + '</span></div>' +
+      '<p>' + escapeHtml(event.message || "") + '</p>' +
+      (event.action ? '<small>Action : ' + escapeHtml(event.action) + '</small>' : '') +
+      '</div>'
+    ).join("");
+  }
+  function renderRepairRun(run, title) {
+    const records = (run && run.iterations) || [];
+    const blockers = (run && (run.lastBlockers || run.blockers)) || [];
+    return '<details class="repair-run"><summary>' + escapeHtml(title) + ' · ' +
+      escapeHtml(run && run.status || "historique") + '</summary>' +
+      (run && run.summary ? '<p class="repair-run-summary">' + escapeHtml(run.summary) + '</p>' : '') +
+      (run && run.nextAction ? '<p class="repair-run-action">Action : ' + escapeHtml(run.nextAction) + '</p>' : '') +
+      (blockers.length ? '<div class="repair-diagnostic-list">' + blockers.map(item =>
+        '<div class="repair-diagnostic error"><b>' + escapeHtml(item.code || "BLOCAGE") + ' · ' +
+        escapeHtml(item.message || "") + '</b><small>Action : ' + escapeHtml(item.action || "") + '</small></div>'
+      ).join("") + '</div>' : '') +
+      records.map(record =>
+        '<details class="repair-attempt"><summary>Tentative ' + escapeHtml(record.iteration) + ' · ' +
+        escapeHtml(record.status) + (record.stage ? ' · ' + escapeHtml(record.stage) : '') + '</summary>' +
+        renderRepairEvents(record.events) +
+        (record.patchFiles ? '<p>Fichiers du patch : ' + escapeHtml(record.patchFiles.join(", ")) + '</p>' : '') +
+        (record.response ? '<details><summary>Réponse ChatGPT et patch proposé</summary><pre>' + escapeHtml(record.response) + '</pre></details>' : '') +
+        (record.validation ? '<details><summary>Résultats de validation</summary><pre>' + escapeHtml(JSON.stringify(record.validation, null, 2)) + '</pre></details>' : '') +
+        (record.error && !record.events?.some(event => event.message === record.error)
+          ? '<p class="task-error">' + escapeHtml(record.error) + '</p>' : '') +
+        '</details>'
+      ).join("") +
+      '</details>';
+  }
+  const previousRuns = repairLoop && Array.isArray(repairLoop.previousRuns) ? repairLoop.previousRuns : [];
+  const previousHtml = previousRuns.map((run, index) => renderRepairRun(run, "Exécution précédente " + (index + 1))).join("");
+  const preflightHistory = repairLoop && Array.isArray(repairLoop.preflightHistory) ? repairLoop.preflightHistory : [];
+  const preflightHtml = preflightHistory.map((entry, index) =>
+    '<details class="repair-run"><summary>Blocage avant démarrage ' + (index + 1) + '</summary>' +
+    (entry.blockers || []).map(item =>
+      '<div class="repair-diagnostic error"><b>' + escapeHtml(item.code) + ' · ' + escapeHtml(item.message) +
+      '</b><small>Action : ' + escapeHtml(item.action) + '</small></div>'
+    ).join("") + '</details>'
+  ).join("");
+  const currentHtml = repairLoop ? renderRepairRun(repairLoop, "Exécution actuelle") : "";
+  $("featureRepairHistory").innerHTML = previousHtml + preflightHtml + currentHtml;
+  const canPublish = pipeline.status === "checks_passed" || pipeline.status === "checks_skipped";
+  $("featurePublishArea").hidden = !canPublish && pipeline.status !== "pushed";
+  const branch = project.branch || "main";
+  const phrase = pipeline.status === "checks_skipped" ? "PUSH WITHOUT TESTS TO " + branch : "PUSH TO " + branch;
+  $("featurePushPhrase").textContent = phrase;
+  $("featurePushConfirmation").placeholder = phrase;
+  $("pushFeatureChangesBtn").disabled = !canPublish || $("featurePushConfirmation").value !== phrase ||
+    (localNew && !project.remoteUrl) ||
+    Boolean(lastState && ["running", "paused", "stopping"].includes(lastState.status));
+  if (localNew && !project.remoteUrl && canPublish) {
+    $("featurePushResult").textContent = "Attach an empty GitHub repository above before publishing.";
+  }
+  if (pipeline.status === "pushed" && pipeline.push) {
     $("featurePushResult").textContent = "Commit " + pipeline.push.commit + " pushed to " + pipeline.push.branch + ".";
     $("pushFeatureChangesBtn").disabled = true;
-    const workflow = pipeline.workflowStatus || null;
-    $("featureWorkflowArea").hidden = false;
+  } else $("featurePushResult").textContent = pipeline.pushError || "";
+
+  const workflowArea = $("featureWorkflowArea");
+  const workflow = pipeline.workflowStatus || null;
+  const hasPushedCommit = pipeline.status === "pushed" && Boolean(pipeline.push && pipeline.push.commit);
+  workflowArea.hidden = !hasPushedCommit;
+  if (hasPushedCommit) {
     $("featureWorkflowCommit").textContent = "Commit vérifié : " + String(pipeline.push.commit).slice(0, 12);
-    $("checkFeatureWorkflowBtn").disabled = Boolean(lastState && lastState.workflowCheckBusy);
-    $("featureWorkflowStatus").className = "workflow-status " + (workflow ? workflow.status : pipeline.workflowCheckError ? "failure" : "waiting");
+    $("checkFeatureWorkflowBtn").disabled = Boolean(pipeline.workflowCheckBusy) ||
+      Boolean(lastState && ["running", "paused", "stopping"].includes(lastState.status));
+    $("featureWorkflowStatus").className = "workflow-status " +
+      (workflow ? workflow.status : pipeline.workflowCheckError ? "failure" : "waiting");
     $("featureWorkflowStatus").textContent = workflow
       ? workflow.message + (workflow.checkedAt ? " Vérifié le " + new Date(workflow.checkedAt).toLocaleString() + "." : "") +
         (workflow.action ? " " + workflow.action : "")
-      : pipeline.workflowCheckError || "Le push est effectué. Vérifiez maintenant si GitHub Actions a bien lancé et terminé les workflows associés à ce commit.";
-    $("featureWorkflowRuns").innerHTML = workflow && workflow.runs.length ? workflow.runs.map(run =>
-      '<article class="workflow-run"><div class="workflow-run-head"><b>' + escapeHtml(run.name) + '</b><span class="task-status ' +
-      (run.status === "completed" && run.conclusion === "success" ? "completed" :
-        run.status === "completed" ? "error" : "running") + '">' +
-      escapeHtml(run.status === "completed" ? run.conclusion : run.status) + '</span></div>' +
-      '<small>Run #' + escapeHtml(run.run_number) + ' · ' + escapeHtml(run.event || "event") + '</small>' +
-      (run.jobs || []).map(job =>
-        '<div class="workflow-job"><b>' + escapeHtml(job.name) + '</b><span>' +
-        escapeHtml(job.status === "completed" ? (job.conclusion || "completed") : job.status) + '</span></div>' +
-        (job.steps || []).map(step => '<div class="workflow-step"><span>' + escapeHtml(step.name) +
-          '</span><span>' + escapeHtml(step.status === "completed" ? (step.conclusion || "completed") : step.status) + '</span></div>'
-        ).join("")
-      ).join("") +
-      (run.jobsError ? '<small class="workflow-error">' + escapeHtml(run.jobsError) + '</small>' : '') +
-      '<a href="' + escapeHtml(run.html_url) + '" target="_blank" rel="noopener noreferrer">Ouvrir le workflow sur GitHub</a></article>'
-    ).join("") : workflow && workflow.status === "waiting"
-      ? '<div class="empty-state">Aucun workflow trouvé pour ce commit précis.</div>' : "";
-  } else {
-    $("featureWorkflowArea").hidden = true;
-    $("featurePushResult").textContent = pipeline.pushError || "";
+      : pipeline.workflowCheckError || "Le push est effectué. Vérifiez le workflow GitHub Actions associé à ce commit.";
+    $("featureWorkflowRuns").innerHTML = workflow && Array.isArray(workflow.runs) && workflow.runs.length
+      ? workflow.runs.map(run =>
+        '<article class="workflow-run"><div class="workflow-run-head"><b>' + escapeHtml(run.name || "GitHub Actions") +
+        '</b><span class="task-status ' +
+        (run.status === "completed" && run.conclusion === "success" ? "completed" :
+          run.status === "completed" ? "error" : "running") + '">' +
+        escapeHtml(run.status === "completed" ? (run.conclusion || "completed") : (run.status || "waiting")) +
+        '</span></div><small>Run #' + escapeHtml(run.run_number || "") + ' · ' + escapeHtml(run.event || "event") +
+        '</small>' +
+        (run.jobs || []).map(job =>
+          '<div class="workflow-job"><b>' + escapeHtml(job.name) + '</b><span>' +
+          escapeHtml(job.status === "completed" ? (job.conclusion || "completed") : job.status) + '</span></div>' +
+          (job.steps || []).map(step =>
+            '<div class="workflow-step"><span>' + escapeHtml(step.name) + '</span><span>' +
+            escapeHtml(step.status === "completed" ? (step.conclusion || "completed") : step.status) +
+            '</span></div>'
+          ).join("")
+        ).join("") +
+        (run.jobsError ? '<small class="workflow-error">' + escapeHtml(run.jobsError) + '</small>' : '') +
+        (run.html_url ? '<a href="' + escapeHtml(run.html_url) + '" target="_blank" rel="noopener noreferrer">Ouvrir le workflow sur GitHub</a>' : '') +
+        '</article>'
+      ).join("")
+      : workflow && workflow.status === "waiting"
+        ? '<div class="empty-state">Aucun workflow trouvé pour ce commit précis.</div>' : "";
   }
 }
 

@@ -86,6 +86,34 @@ class AutomationRunner {
     this.browserReady = false;
   }
 
+  beginRun() {
+    this.stopRequested = false;
+    this.pauseRequested = false;
+    for (const resolve of this.pauseWaiters.splice(0)) resolve();
+    this.lastProgressAt = Date.now();
+  }
+
+  configureContext(context, page) {
+    if (context && typeof context.setDefaultTimeout === "function") context.setDefaultTimeout(10000);
+    if (context && typeof context.setDefaultNavigationTimeout === "function") context.setDefaultNavigationTimeout(30000);
+    if (page && typeof page.setDefaultTimeout === "function") page.setDefaultTimeout(10000);
+    if (page && typeof page.setDefaultNavigationTimeout === "function") page.setDefaultNavigationTimeout(30000);
+  }
+
+  reportProgress(stage, message) {
+    const now = Date.now();
+    this.lastProgressAt = now;
+    const operation = this.state.activeOperation;
+    if (!operation || operation.status !== "running") return;
+    operation.stage = stage;
+    operation.message = message;
+    operation.lastProgressAt = new Date(now).toISOString();
+    if (!this.lastProgressPersistAt || now - this.lastProgressPersistAt >= 4000) {
+      this.lastProgressPersistAt = now;
+      this.persist();
+    }
+  }
+
   watchBrowserConnection(browser) {
     browser.on("disconnected", () => {
       if (this.browser !== browser) return;
@@ -110,7 +138,7 @@ class AutomationRunner {
     const endpoint = "extension://" + selectedChannel;
     let browser;
     try {
-      browser = await this.browserType.connectOverCDP(endpoint, { timeout: 120000 });
+      browser = await this.browserType.connectOverCDP(endpoint, { timeout: 60000 });
       const tabs = await readBrowserTabs(browser);
       if (!tabs.length) {
         throw new Error("No shared tabs were returned. Approve the connection and share the ChatGPT tab in the Playwright Extension page.");
@@ -150,6 +178,7 @@ class AutomationRunner {
     const selected = selectBrowserPage(this.browser, contextIndex, pageIndex);
     this.context = selected.context;
     this.page = selected.page;
+    this.configureContext(this.context, this.page);
     try {
       await this.waitForComposer(15000);
     } catch (error) {
@@ -180,6 +209,7 @@ class AutomationRunner {
   }
 
   async checkpoint() {
+    this.lastProgressAt = Date.now();
     while (this.pauseRequested && !this.stopRequested) {
       await new Promise(resolve => this.pauseWaiters.push(resolve));
     }
@@ -255,6 +285,7 @@ class AutomationRunner {
       this.browser = browser;
       this.context = selected.context;
       this.page = selected.page;
+      this.configureContext(this.context, this.page);
       this.connectionMode = "cdp";
       this.browserEndpoint = safeEndpoint;
 
@@ -309,6 +340,7 @@ class AutomationRunner {
     }
 
     this.page = this.context.pages()[0] || await this.context.newPage();
+    this.configureContext(this.context, this.page);
     await this.page.goto("https://chatgpt.com/", {
       waitUntil: "domcontentloaded",
       timeout: 60000
@@ -448,6 +480,8 @@ class AutomationRunner {
 
   async waitForCompletion(baseline) {
     const cfg = this.state.settings;
+    const responseStartedAt = Date.now();
+    this.reportProgress("chatgpt_response_wait", "Attente de la fin de la réponse ChatGPT. Le navigateur reste surveillé.");
     const deadline = Date.now() + cfg.responseTimeoutMs;
     let previousText = "";
     let stableChecks = 0;
@@ -478,6 +512,9 @@ class AutomationRunner {
         return text;
       }
 
+      if (Date.now() - (this.lastProgressPersistAt || 0) >= 5000) {
+        this.reportProgress("chatgpt_response_wait", "Réponse ChatGPT en cours ou en stabilisation (" + Math.round((Date.now() - responseStartedAt) / 1000) + " s).");
+      }
       await this.wait(cfg.stableIntervalMs);
     }
 
@@ -495,9 +532,8 @@ class AutomationRunner {
   }
 
   async run() {
-    this.stopRequested = false;
-    this.pauseRequested = false;
-    this.pauseWaiters = [];
+    this.beginRun();
+    this.reportProgress("queue_start", "La file d'instructions démarre.");
 
     try {
       if (!this.context || !this.page || this.page.isClosed()) {
@@ -517,6 +553,7 @@ class AutomationRunner {
 
         this.state.currentIndex = i;
         this.state.currentPrompt = item.text;
+        this.reportProgress("queue_prompt", "Préparation de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");
         item.status = "running";
         item.attempts = (item.attempts || 0) + 1;
         item.error = null;
@@ -532,6 +569,7 @@ class AutomationRunner {
         this.log({ type: "prompt_started", index: i + 1, prompt: item.text, attempt: item.attempts });
 
         try {
+          this.reportProgress("chatgpt_submission", "Envoi de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");
           const baseline = await this.assistantSnapshot();
           await this.sendPrompt(item.text);
           const response = await this.waitForCompletion(baseline);
@@ -648,6 +686,11 @@ class AutomationRunner {
       }
 
       this.state.status = "completed";
+      this.reportProgress("queue_completed", "Toutes les instructions de la file ont été traitées.");
+      if (this.state.activeOperation && this.state.activeOperation.status === "running") {
+        this.state.activeOperation.status = "completed";
+        this.state.activeOperation.finishedAt = new Date().toISOString();
+      }
       this.state.finishedAt = new Date().toISOString();
       this.state.currentPrompt = null;
       this.state.lastError = null;
@@ -659,6 +702,11 @@ class AutomationRunner {
         this.state.browserStatus = "closed";
       }
       this.state.status = this.stopRequested ? "stopped" : "error";
+      if (this.state.activeOperation && this.state.activeOperation.status === "running") {
+        this.state.activeOperation.status = this.stopRequested ? "interrupted" : "failed";
+        this.state.activeOperation.message = error.message;
+        this.state.activeOperation.finishedAt = new Date().toISOString();
+      }
       this.state.lastError = error.message;
       this.state.finishedAt = new Date().toISOString();
       this.persist();

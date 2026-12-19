@@ -198,3 +198,8 @@ label{display:grid;gap:5px;margin:10px 0}input{width:100%;background:var(--panel
 .workflow-step{display:flex;justify-content:space-between;gap:8px;padding:3px 0 3px 12px;color:#91a4c5;font-size:9px}
 .workflow-run>a{display:inline-block;margin-top:8px;color:#91b7ff;font-size:10px}
 .workflow-error{display:block;color:#e99baa;font-size:9px;margin-top:6px}
+
+.operation-banner{margin-top:10px;padding:11px 13px;border:1px solid #42658f;border-radius:8px;background:#14253b;color:#dce9ff;font-size:12px;line-height:1.55}
+.operation-banner.active:before{content:"";display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;border-radius:50%;background:#79b5ff;box-shadow:0 0 0 3px #29466c}
+.operation-banner.stale{border-color:#9b7543;background:#2c2419;color:#ffe4b9}
+.operation-banner.stale:before{background:#e8b465;box-shadow:0 0 0 3px #59452b}

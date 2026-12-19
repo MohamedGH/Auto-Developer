@@ -231,3 +231,14 @@ After a Feature Development commit is pushed, the dashboard exposes the **Vérif
 Possible outcomes are waiting (no run has appeared yet), running, success, failure, or skipped. The waiting state explains how to check workflow files, branch/path filters and Actions enablement. Failed workflows recommend opening the failed run and reviewing its jobs/logs. The user can re-check after a workflow completes.
 
 Public repositories can be checked without a token. For private repositories, set GITHUB_TOKEN in the environment before starting Auto Developer, with read access to repository contents and Actions. The token is never stored in dashboard state or activity history. This feature only reads workflow status; it does not rerun workflows or change GitHub settings.
+
+
+## Anti-stall and recovery protections (v1.12.0)
+
+The full dashboard control script is restored. The frontend serializes state refreshes, bounds API requests with operation-specific deadlines, and displays recoverable connection errors instead of leaving the UI waiting without feedback. An operation banner reports the active stage and warns when the backend heartbeat stops updating. Dashboard regression tests verify all statically referenced DOM IDs and required render/polling functions.
+
+Browser automation now configures a 10-second default action timeout and a 30-second navigation timeout. The extension handshake is limited to 60 seconds. Starting a new automation clears stale pause/stop flags, and background promises have explicit success and error observers so a rejected task cannot leave the global runner lock stuck.
+
+Validation commands report their start, completion, failure, and periodic elapsed-time heartbeat. Each command has a bounded timeout (10 minutes by default, configurable up to 30 minutes), and the dashboard exposes the active validation command. Feature Development preparation, validation, repair and the prompt queue persist operation state; an operation that was still running during a restart is marked as interrupted.
+
+These protections make common browser, network and process stalls visible and bounded. External services and operating-system failures can still occur, but Auto Developer should now fail clearly and allow a safe recovery instead of remaining silently stuck.

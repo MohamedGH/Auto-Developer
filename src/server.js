@@ -39,6 +39,7 @@ function defaultState() {
     finishedAt: null,
     analysis: null,
     featureProject: null,
+    activeOperation: null,
     settings: { ...DEFAULT_SETTINGS }
   };
 }
@@ -58,6 +59,15 @@ function loadState() {
 
     loaded.browserStatus = "closed";
     loaded.browserMode = null;
+    const operationInterrupted = Boolean(loaded.activeOperation && loaded.activeOperation.status === "running");
+    if (operationInterrupted) {
+      loaded.activeOperation = {
+        ...loaded.activeOperation,
+        status: "interrupted",
+        message: "Auto Developer a redémarré pendant cette opération. Vérifiez le résultat avant toute reprise.",
+        finishedAt: new Date().toISOString()
+      };
+    }
     const repairLoop = loaded.analysis && loaded.analysis.patchPipeline && loaded.analysis.patchPipeline.repairLoop;
     if (repairLoop && repairLoop.status === "running") {
       repairLoop.status = "interrupted";
@@ -132,6 +142,11 @@ function loadState() {
         }
       });
     }
+    if (operationInterrupted && !featureRepairInterrupted) {
+      if (loaded.status === "idle") loaded.status = "error";
+      loaded.lastError = loaded.lastError || loaded.activeOperation.message;
+      loaded.finishedAt = loaded.finishedAt || loaded.activeOperation.finishedAt;
+    }
     return loaded;
   } catch {
     return defaultState();
@@ -156,6 +171,55 @@ function log(event) {
   const entry = { at: new Date().toISOString(), ...event };
   fs.appendFileSync(HISTORY_FILE, JSON.stringify(entry) + "\n", "utf8");
   return entry;
+}
+
+function startTrackedOperation(label, stage, message) {
+  const now = new Date().toISOString();
+  const operation = { id: crypto.randomUUID(), label, status: "running", stage, message, startedAt: now, lastProgressAt: now };
+  state.activeOperation = operation;
+  persist();
+  log({ type: "operation_started", operationId: operation.id, label, stage, message });
+  return operation.id;
+}
+
+function updateTrackedOperation(id, stage, message, details = {}) {
+  const operation = state.activeOperation;
+  if (!operation || operation.id !== id || operation.status !== "running") return;
+  operation.stage = stage || operation.stage;
+  operation.message = message || operation.message;
+  operation.lastProgressAt = new Date().toISOString();
+  Object.assign(operation, details);
+  persist();
+}
+
+function finishTrackedOperation(id, status, message) {
+  const operation = state.activeOperation;
+  if (!operation || operation.id !== id) return;
+  operation.status = status;
+  operation.message = message || operation.message;
+  operation.finishedAt = new Date().toISOString();
+  operation.lastProgressAt = operation.finishedAt;
+  persist();
+  log({ type: "operation_finished", operationId: id, label: operation.label, status, message: operation.message });
+}
+
+function trackBackgroundTask(task, operationId, label) {
+  const tracked = Promise.resolve(task);
+  runnerPromise = tracked;
+  tracked.then(
+    () => { if (runnerPromise === tracked) runnerPromise = null; },
+    error => {
+      const message = error && error.message ? error.message : String(error);
+      finishTrackedOperation(operationId, "failed", message);
+      state.status = "error";
+      state.lastError = message;
+      state.finishedAt = new Date().toISOString();
+      persist();
+      log({ type: "background_operation_failed", label, message });
+      if (runnerPromise === tracked) runnerPromise = null;
+    }
+  );
+  return tracked;
 }
 
 function publicState() {
@@ -202,7 +266,7 @@ app.get("/api/state", (_req, res) => res.json(publicState()));
 
 
 app.post("/api/features/prepare", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
     return res.status(409).json({ error: "Stop the current automation before preparing a feature project." });
   }
   const input = req.body || {};
@@ -211,6 +275,11 @@ app.post("/api/features/prepare", async (req, res) => {
   catch (error) { return res.status(400).json({ error: error.message }); }
 
   const mode = input.mode === "new" ? "new" : "existing";
+  const operationId = startTrackedOperation(
+    "Préparation du projet Feature Development",
+    "repository_setup",
+    "Initialisation ou clonage du dépôt, puis inspection des fichiers du projet."
+  );
   state.featureProject = { status: "preparing", mode, features, startedAt: new Date().toISOString() };
   persist();
   try {
@@ -266,9 +335,11 @@ app.post("/api/features/prepare", async (req, res) => {
     state.status = "idle";
     persist();
     log({ type: "feature_project_prepared", repository: project.repository, mode: state.featureProject.mode, features: features.map(item => item.id) });
+    finishTrackedOperation(operationId, "completed", "Projet inspecté et tâches Feature Development préparées.");
     res.json(publicState());
   } catch (error) {
     state.featureProject = { ...(state.featureProject || {}), status: "error", error: error.message };
+    finishTrackedOperation(operationId, "failed", error.message);
     persist();
     log({ type: "feature_project_prepare_error", message: error.message });
     res.status(400).json({ error: error.message });
@@ -276,7 +347,7 @@ app.post("/api/features/prepare", async (req, res) => {
 });
 
 app.post("/api/features/queue", (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
     return res.status(409).json({ error: "Stop the current automation before building the implementation queue." });
   }
   const project = state.featureProject;
@@ -313,7 +384,7 @@ app.post("/api/features/queue", (req, res) => {
 });
 
 app.post("/api/features/apply", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
     return res.status(409).json({ error: "Stop the prompt runner before applying feature patches." });
   }
   const project = state.featureProject;
@@ -354,7 +425,7 @@ app.post("/api/features/apply", async (req, res) => {
 });
 
 app.post("/api/features/checks", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
     return res.status(409).json({ error: "Stop the prompt runner before running project checks." });
   }
   const project = state.featureProject;
@@ -380,8 +451,27 @@ app.post("/api/features/checks", async (req, res) => {
     return res.status(400).json({ error: "No supported automated test command was detected. Explicitly acknowledge this before publishing without automated checks." });
   }
   const approvedIds = commands.filter(command => !command.unavailable).map(command => command.id);
+  const operationId = startTrackedOperation(
+    "Validation Feature Development",
+    "validation_start",
+    "Les commandes autorisées vont être exécutées une par une."
+  );
+  pipeline.activeCheck = null;
   try {
-    const result = await runValidationCommands({ workspacePath: project.workspacePath, commands, approvedIds });
+    const result = await runValidationCommands({
+      workspacePath: project.workspacePath,
+      commands,
+      approvedIds,
+      onProgress: event => {
+        pipeline.activeCheck = ["passed", "failed", "timeout", "unavailable"].includes(event.status)
+          ? null
+          : { id: event.id, label: event.label, status: event.status, elapsedMs: event.elapsedMs || 0 };
+        updateTrackedOperation(operationId, event.stage, event.message, {
+          currentCommand: event.label || null,
+          elapsedMs: event.elapsedMs || 0
+        });
+      }
+    });
     pipeline.approvedCheckIds = approvedIds;
     pipeline.availableChecks = commands;
     pipeline.checkResults = result.results;
@@ -391,8 +481,13 @@ app.post("/api/features/checks", async (req, res) => {
     project.status = pipeline.status;
     persist();
     log({ type: "feature_validation_finished", repository: project.repository, passed: result.passed, checks: result.results.map(item => ({ id: item.id, status: item.status })) });
+    pipeline.activeCheck = null;
+    finishTrackedOperation(operationId, result.passed ? "completed" : "failed",
+      result.passed ? "Toutes les vérifications autorisées sont réussies." : "Certaines vérifications ont échoué. Consultez leurs sorties.");
     res.json(publicState());
   } catch (error) {
+    finishTrackedOperation(operationId, "failed", error.message);
+    pipeline.activeCheck = null;
     pipeline.status = "checks_failed";
     pipeline.testsPassed = false;
     pipeline.checkError = error.message;
@@ -463,7 +558,11 @@ function appendFeatureRepairEvent(repairLoop, record, detail) {
     message: event.message,
     action: event.action
   });
-  persist();
+  if (state.activeOperation && state.activeOperation.status === "running") {
+    updateTrackedOperation(state.activeOperation.id, event.stage, event.message);
+  } else {
+    persist();
+  }
   return event;
 }
 
@@ -521,6 +620,7 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
   const commands = pipeline.availableChecks || [];
   const approvedIds = pipeline.approvedCheckIds || [];
   const startedAt = Date.now();
+  const operationId = state.activeOperation && state.activeOperation.id;
   let activeRecord = null;
   let currentStage = "preflight";
 
@@ -656,7 +756,11 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
       const result = await runValidationCommands({
         workspacePath: project.workspacePath,
         commands,
-        approvedIds
+        approvedIds,
+        onProgress: event => updateTrackedOperation(operationId, event.stage, event.message, {
+          currentCommand: event.label || null,
+          elapsedMs: event.elapsedMs || 0
+        })
       });
       pipeline.checkResults = result.results;
       pipeline.testsPassed = result.passed;
@@ -719,6 +823,7 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
     state.lastError = pipeline.testsPassed === true ? null : repairLoop.summary;
     state.currentPrompt = null;
     state.finishedAt = new Date().toISOString();
+    finishTrackedOperation(operationId, pipeline.testsPassed === true ? "completed" : "failed", repairLoop.summary);
     persist();
     log({
       type: "feature_automatic_repair_finished",
@@ -751,6 +856,7 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
     state.lastError = diagnosis.message;
     state.currentPrompt = null;
     state.finishedAt = new Date().toISOString();
+    finishTrackedOperation(operationId, stopped ? "interrupted" : "failed", diagnosis.message);
     if (pipeline.status !== "checks_passed") {
       pipeline.status = "checks_failed";
       pipeline.testsPassed = false;
@@ -774,7 +880,7 @@ app.post("/api/features/repair-loop", (req, res) => {
   const pipeline = project && project.pipeline;
   const maxIterations = Number(req.body && req.body.maxIterations);
   const blockers = collectFeatureRepairBlockers({
-    automationBusy: ["running", "paused", "stopping"].includes(state.status) || Boolean(runnerPromise),
+    automationBusy: ["running", "paused", "stopping"].includes(state.status) || Boolean(runnerPromise) || Boolean(state.activeOperation && state.activeOperation.status === "running"),
     projectAvailable: Boolean(project),
     pipeline,
     confirm: Boolean(req.body && req.body.confirm === true),
@@ -801,6 +907,12 @@ app.post("/api/features/repair-loop", (req, res) => {
     preflightHistory: previous.preflightHistory || [],
     startedAt: new Date().toISOString()
   };
+  const operationId = startTrackedOperation(
+    "Réparation automatique Feature Development",
+    "preflight",
+    "Prérequis validés. Préparation du diagnostic ChatGPT."
+  );
+  if (runner && typeof runner.beginRun === "function") runner.beginRun();
   state.status = "running";
   state.startedAt = new Date().toISOString();
   state.finishedAt = null;
@@ -816,13 +928,12 @@ app.post("/api/features/repair-loop", (req, res) => {
     action: "Suivez les diagnostics étape par étape dans le tableau de bord."
   });
 
-  runnerPromise = executeFeatureAutomaticRepairLoop(maxIterations);
-  runnerPromise.finally(() => { runnerPromise = null; });
+  trackBackgroundTask(executeFeatureAutomaticRepairLoop(maxIterations), operationId, "Feature Development repair");
   res.json(publicState());
 });
 
 app.post("/api/features/push", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
     return res.status(409).json({ error: "Stop the prompt runner before publishing feature changes." });
   }
   const project = state.featureProject;
@@ -866,6 +977,10 @@ app.post("/api/features/workflow-status", async (req, res) => {
   if (!project || !pipeline || pipeline.status !== "pushed" || !pushedCommit) {
     return res.status(409).json({ error: "Aucun commit Feature Development poussé à vérifier. Publiez d'abord les changements validés." });
   }
+  if (pipeline.workflowCheckBusy) return res.status(409).json({ error: "Une vérification GitHub Actions est déjà en cours pour ce commit." });
+  pipeline.workflowCheckBusy = true;
+  pipeline.workflowCheckStartedAt = new Date().toISOString();
+  persist();
   try {
     const status = await fetchGithubWorkflowStatus({
       repositoryUrl: project.remoteUrl || project.repoUrl || project.repository,
@@ -873,6 +988,7 @@ app.post("/api/features/workflow-status", async (req, res) => {
     });
     pipeline.workflowStatus = status;
     pipeline.workflowCheckError = null;
+    pipeline.workflowCheckBusy = false;
     persist();
     log({
       type: "feature_github_workflow_checked",
@@ -885,6 +1001,7 @@ app.post("/api/features/workflow-status", async (req, res) => {
     res.json(publicState());
   } catch (error) {
     pipeline.workflowCheckError = error.message;
+    pipeline.workflowCheckBusy = false;
     persist();
     log({
       type: "feature_github_workflow_check_error",
@@ -1179,6 +1296,7 @@ async function executeAutomaticRepairLoop(maxIterations) {
   const commands = pipeline.availableChecks || [];
   const approvedIds = pipeline.approvedCheckIds || [];
   const startedAt = Date.now();
+  const operationId = state.activeOperation && state.activeOperation.id;
 
   try {
     if (!approvedIds.length || !commands.some(command => approvedIds.includes(command.id))) {
@@ -1235,7 +1353,11 @@ async function executeAutomaticRepairLoop(maxIterations) {
       const result = await runValidationCommands({
         workspacePath: state.analysis.workspacePath,
         commands,
-        approvedIds
+        approvedIds,
+        onProgress: event => updateTrackedOperation(operationId, event.stage, event.message, {
+          currentCommand: event.label || null,
+          elapsedMs: event.elapsedMs || 0
+        })
       });
       pipeline.checkResults = result.results;
       pipeline.testsPassed = result.passed;
@@ -1268,6 +1390,7 @@ async function executeAutomaticRepairLoop(maxIterations) {
     state.lastError = pipeline.testsPassed === true ? null : repairLoop.summary;
     state.currentPrompt = null;
     state.finishedAt = new Date().toISOString();
+    finishTrackedOperation(operationId, pipeline.testsPassed === true ? "completed" : "failed", repairLoop.summary);
     persist();
     log({
       type: "automatic_repair_finished",
@@ -1283,6 +1406,7 @@ async function executeAutomaticRepairLoop(maxIterations) {
     state.lastError = error.message;
     state.currentPrompt = null;
     state.finishedAt = new Date().toISOString();
+    finishTrackedOperation(operationId, runner && runner.stopRequested ? "interrupted" : "failed", error.message);
     if (pipeline.status !== "checks_passed") {
       pipeline.status = "checks_failed";
       pipeline.testsPassed = false;
@@ -1319,6 +1443,8 @@ app.post("/api/fixes/repair-loop", (req, res) => {
     iterations: [],
     startedAt: new Date().toISOString()
   };
+  const operationId = startTrackedOperation("Réparation automatique", "preflight", "Préparation de la réparation de l'analyse du dépôt.");
+  if (runner && typeof runner.beginRun === "function") runner.beginRun();
   state.status = "running";
   state.startedAt = new Date().toISOString();
   state.finishedAt = null;
@@ -1326,8 +1452,7 @@ app.post("/api/fixes/repair-loop", (req, res) => {
   persist();
   log({ type: "automatic_repair_started", maxIterations, repository: state.analysis.repository });
 
-  runnerPromise = executeAutomaticRepairLoop(maxIterations);
-  runnerPromise.finally(() => { runnerPromise = null; });
+  trackBackgroundTask(executeAutomaticRepairLoop(maxIterations), operationId, "Repository repair");
   res.json(publicState());
 });
 
@@ -1612,7 +1737,7 @@ app.post("/api/browser/close", async (_req, res) => {
 });
 
 app.post("/api/start", (_req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) {
+  if (["running", "paused", "stopping"].includes(state.status) || (state.activeOperation && state.activeOperation.status === "running")) {
     return res.status(409).json({ error: "A run is already active." });
   }
   if (!state.queue.length) return res.status(400).json({ error: "Load a prompt queue first." });
@@ -1626,14 +1751,14 @@ app.post("/api/start", (_req, res) => {
     return res.status(409).json({ error: "A prompt is marked as failed. Review it and retry that step before continuing." });
   }
 
+  const operationId = startTrackedOperation("File d'instructions ChatGPT", "queue_start", "Préparation de la première instruction.");
   state.status = "running";
   state.startedAt = state.startedAt || new Date().toISOString();
   state.finishedAt = null;
   state.lastError = null;
   persist();
 
-  runnerPromise = runner.run();
-  runnerPromise.finally(() => { runnerPromise = null; });
+  trackBackgroundTask(runner.run(), operationId, "ChatGPT queue");
   res.json(publicState());
 });
 
