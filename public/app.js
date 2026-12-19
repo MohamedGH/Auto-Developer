@@ -427,7 +427,9 @@ function render(state) {
     browserStatus === "error" ? "Browser error" : "Browser closed";
   $("openBrowserBtn").disabled = active || ["opening","selecting","ready"].includes(browserStatus);
   $("closeBrowserBtn").disabled = active || !["ready","selecting"].includes(browserStatus);
-  $("startBtn").disabled = active || !queue.length || browserStatus !== "ready" || failed > 0 || Boolean(state.featureRecovery);
+  const hasInterruptedFeature = queue.some(item => ["feature", "feature_plan"].includes(item.kind) && item.status === "interrupted");
+  $("startBtn").disabled = active || !queue.length || browserStatus !== "ready" || failed > 0 ||
+    Boolean(state.featureRecovery) || hasInterruptedFeature;
   $("pauseBtn").disabled = state.status !== "running";
   $("resumeBtn").disabled = state.status !== "paused";
   $("stopBtn").disabled = !["running", "paused"].includes(state.status);

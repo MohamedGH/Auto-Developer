@@ -1883,6 +1883,9 @@ app.post("/api/start", (_req, res) => {
   if (["running", "paused", "stopping"].includes(state.status) || (state.activeOperation && state.activeOperation.status === "running")) {
     return res.status(409).json({ error: "A run is already active." });
   }
+  if (state.queue.some(item => ["feature", "feature_plan"].includes(item.kind) && item.status === "interrupted")) {
+    return res.status(409).json({ error: "La file Feature Development contient une étape interrompue. Utilisez « Reprendre automatiquement » pour réconcilier les réponses et commits avant de continuer." });
+  }
   if (!state.queue.length) return res.status(400).json({ error: "Load a prompt queue first." });
   if (state.currentIndex >= state.queue.length) {
     return res.status(400).json({ error: "The queue is complete. Load a new queue to start again." });
