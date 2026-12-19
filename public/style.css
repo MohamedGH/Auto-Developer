@@ -179,3 +179,22 @@ label{display:grid;gap:5px;margin:10px 0}input{width:100%;background:var(--panel
 .repair-event.info,.repair-event.started,.repair-event.completed{border-left-color:#7297d3}
 .history-meta,.history-action{display:block;color:#99aac8;font-size:9px;margin-top:4px}
 .history-action{color:#bac8e0}
+
+/* GitHub Actions workflow verification */
+.workflow-check-area{margin-top:12px;padding:12px;border:1px solid #46536c;border-radius:9px;background:#111b2d}
+.workflow-check-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.workflow-check-head b{display:block;color:#e3eaff;font-size:12px}
+.workflow-check-head small{display:block;color:#9eafd0;font-size:10px;margin-top:3px}
+.workflow-status{margin:10px 0;padding:10px;border-radius:7px;background:#17243a;color:#cbd8ef;font-size:11px;line-height:1.55}
+.workflow-status.success{background:#14291f;border:1px solid #3e795f}
+.workflow-status.failure{background:#2a1824;border:1px solid #874c5c}
+.workflow-status.running{background:#2b2417;border:1px solid #8b7241}
+.workflow-status.waiting,.workflow-status.skipped{background:#17243a;border:1px solid #4c6997}
+.workflow-runs{display:grid;gap:9px}
+.workflow-run{padding:10px;border:1px solid #3c4964;border-radius:7px;background:#0d1627}
+.workflow-run-head{display:flex;justify-content:space-between;gap:8px;align-items:center;color:#e3eaff;font-size:11px}
+.workflow-run>small{display:block;color:#91a4c5;font-size:9px;margin:5px 0}
+.workflow-job{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-top:1px solid #29364e;color:#cbd8ef;font-size:10px}
+.workflow-step{display:flex;justify-content:space-between;gap:8px;padding:3px 0 3px 12px;color:#91a4c5;font-size:9px}
+.workflow-run>a{display:inline-block;margin-top:8px;color:#91b7ff;font-size:10px}
+.workflow-error{display:block;color:#e99baa;font-size:9px;margin-top:6px}

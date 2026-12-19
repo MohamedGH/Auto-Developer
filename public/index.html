@@ -193,6 +193,11 @@
           </label>
           <button class="primary" id="pushFeatureChangesBtn" disabled>Commit and push feature changes</button>
           <div id="featurePushResult" class="pipeline-status"></div>
+          <div id="featureWorkflowArea" class="workflow-check-area" hidden>
+            <div class="workflow-check-head"><div><b>GitHub Actions — résultat du push</b><small id="featureWorkflowCommit"></small></div><button type="button" class="secondary" id="checkFeatureWorkflowBtn">Vérifier le workflow GitHub</button></div>
+            <div id="featureWorkflowStatus" class="workflow-status" aria-live="polite">Aucune vérification effectuée.</div>
+            <div id="featureWorkflowRuns" class="workflow-runs"></div>
+          </div>
         </div>
       </div>
     </section>

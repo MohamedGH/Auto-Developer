@@ -222,3 +222,12 @@ The automatic repair panel now explains why a repair cannot start and records a 
 For each repair attempt, the dashboard records prompt preparation, the ChatGPT request/response, patch validation and application, and the post-patch validation result. Failures are classified with a specific code, a plain-language explanation, and a suggested next action. ChatGPT timeouts explicitly warn that the request may already have been submitted; inspect the conversation before retrying. Previous repair runs and their event timelines remain available in the Feature Development history, while the global activity history also records the diagnostic stage and action.
 
 A patch that is rejected by a safety or workspace-integrity check is not applied. Failed post-repair checks show the exact command status and point to the captured validation output. Automatic repair still uses only previously approved checks and never commits or pushes changes.
+
+
+## GitHub Actions verification after Feature Development push (v1.11.0)
+
+After a Feature Development commit is pushed, the dashboard exposes the **Vérifier le workflow GitHub** action. It queries GitHub Actions for the exact pushed commit SHA, then displays each matching workflow, its status/conclusion, jobs and individual steps, with a direct link to the run on GitHub.
+
+Possible outcomes are waiting (no run has appeared yet), running, success, failure, or skipped. The waiting state explains how to check workflow files, branch/path filters and Actions enablement. Failed workflows recommend opening the failed run and reviewing its jobs/logs. The user can re-check after a workflow completes.
+
+Public repositories can be checked without a token. For private repositories, set GITHUB_TOKEN in the environment before starting Auto Developer, with read access to repository contents and Actions. The token is never stored in dashboard state or activity history. This feature only reads workflow status; it does not rerun workflows or change GitHub settings.

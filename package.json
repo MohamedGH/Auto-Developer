@@ -1,15 +1,15 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.10.0",
+  "version": "1.11.0",
   "private": true,
-  "description": "Feature Development with step-by-step automatic repair diagnostics, guarded patches, repository analysis and ChatGPT-assisted code automation",
+  "description": "ChatGPT-assisted project automation with Feature Development, automatic repair diagnostics and GitHub Actions verification",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/automation.js && node --check src/analysis.js && node --check src/fix-pipeline.js && node --check src/features.js && node --check src/feature-repair-diagnostics.js && node --check public/app.js",
+    "check": "node --check src/server.js && node --check src/automation.js && node --check src/analysis.js && node --check src/fix-pipeline.js && node --check src/features.js && node --check src/feature-repair-diagnostics.js && node --check src/github-actions.js && node --check public/app.js",
     "test": "node --test src/*.test.js"
   },
   "dependencies": {

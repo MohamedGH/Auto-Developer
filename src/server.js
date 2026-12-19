@@ -7,6 +7,7 @@ const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt }
 const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
 const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, attachGithubRemote } = require("./features");
 const { collectFeatureRepairBlockers, explainFeatureRepairFailure, summarizeFeatureValidation } = require("./feature-repair-diagnostics");
+const { fetchGithubWorkflowStatus } = require("./github-actions");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -857,6 +858,44 @@ app.post("/api/features/push", async (req, res) => {
 
 
 
+
+app.post("/api/features/workflow-status", async (req, res) => {
+  const project = state.featureProject;
+  const pipeline = project && project.pipeline;
+  const pushedCommit = pipeline && pipeline.push && pipeline.push.commit;
+  if (!project || !pipeline || pipeline.status !== "pushed" || !pushedCommit) {
+    return res.status(409).json({ error: "Aucun commit Feature Development poussé à vérifier. Publiez d'abord les changements validés." });
+  }
+  try {
+    const status = await fetchGithubWorkflowStatus({
+      repositoryUrl: project.remoteUrl || project.repoUrl || project.repository,
+      commitSha: pushedCommit
+    });
+    pipeline.workflowStatus = status;
+    pipeline.workflowCheckError = null;
+    persist();
+    log({
+      type: "feature_github_workflow_checked",
+      repository: status.repository,
+      commit: status.commit,
+      status: status.status,
+      message: status.message,
+      workflows: status.runs.map(run => ({ id: run.id, name: run.name, status: run.status, conclusion: run.conclusion }))
+    });
+    res.json(publicState());
+  } catch (error) {
+    pipeline.workflowCheckError = error.message;
+    persist();
+    log({
+      type: "feature_github_workflow_check_error",
+      repository: project.repository,
+      commit: pushedCommit,
+      message: error.message,
+      action: "Vérifiez le remote GitHub et les permissions Actions."
+    });
+    res.status(502).json({ error: error.message });
+  }
+});
 
 app.post("/api/analysis/prepare", async (req, res) => {
   if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
