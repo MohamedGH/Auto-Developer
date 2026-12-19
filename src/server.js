@@ -1297,6 +1297,7 @@ async function executeAutomaticRepairLoop(maxIterations) {
   const approvedIds = pipeline.approvedCheckIds || [];
   const startedAt = Date.now();
   const operationId = state.activeOperation && state.activeOperation.id;
+  const operationId = state.activeOperation && state.activeOperation.id;
 
   try {
     if (!approvedIds.length || !commands.some(command => approvedIds.includes(command.id))) {
