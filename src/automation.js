@@ -661,6 +661,11 @@ class AutomationRunner {
           this.state.lastError = error.message;
           this.state.currentPrompt = item.text;
           this.state.status = this.stopRequested ? "stopped" : "error";
+          if (this.state.activeOperation && this.state.activeOperation.status === "running") {
+            this.state.activeOperation.status = this.stopRequested ? "interrupted" : "failed";
+            this.state.activeOperation.message = error.message;
+            this.state.activeOperation.finishedAt = new Date().toISOString();
+          }
           this.state.finishedAt = new Date().toISOString();
           this.persist();
           this.log({ type: "prompt_error", index: i + 1, message: error.message });
@@ -672,6 +677,11 @@ class AutomationRunner {
             await this.wait(this.state.settings.betweenPromptsMs);
           } catch (error) {
             this.state.status = this.stopRequested ? "stopped" : "error";
+            if (this.state.activeOperation && this.state.activeOperation.status === "running") {
+              this.state.activeOperation.status = this.stopRequested ? "interrupted" : "failed";
+              this.state.activeOperation.message = error.message;
+              this.state.activeOperation.finishedAt = new Date().toISOString();
+            }
             this.state.lastError = error.message;
             this.state.finishedAt = new Date().toISOString();
             this.persist();
