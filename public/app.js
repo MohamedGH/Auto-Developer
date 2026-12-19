@@ -82,7 +82,7 @@ function setNotice(message, type) {
 }
 
 function statusLabel(status) {
-  const labels = { pending: "Pending", running: "Running", completed: "Completed", error: "Failed" };
+  const labels = { pending: "Pending", running: "Running", completed: "Completed", error: "Failed", interrupted: "Interrupted · resumable", needs_review: "Review required" };
   return labels[status] || status || "Unknown";
 }
 
@@ -110,8 +110,8 @@ function renderQueue(queue) {
     }
     if (item.response) detail += '<div class="task-output"><strong>ChatGPT response</strong><pre>' + escapeHtml(item.response) + '</pre></div>';
     if (item.error) detail += '<div class="task-error"><strong>Needs attention</strong><p>' + escapeHtml(item.error) + '</p></div>';
-    const retry = item.status === "error"
-      ? '<button class="tiny-button" data-retry-id="' + escapeHtml(item.id) + '">Retry this step</button>'
+    const retry = ["error", "needs_review"].includes(item.status)
+      ? '<button class="tiny-button" data-retry-id="' + escapeHtml(item.id) + '">Retry after manual check</button>'
       : "";
     const isOpen = opened.has(item.id) ? " open" : "";
     return '<details class="queue-item ' + escapeHtml(item.status) + '"' +
@@ -405,7 +405,7 @@ function render(state) {
   const queue = state.queue || [];
   const completed = queue.filter(item => item.status === "completed").length;
   const pending = queue.filter(item => item.status === "pending").length;
-  const failed = queue.filter(item => item.status === "error").length;
+  const failed = queue.filter(item => ["error", "needs_review"].includes(item.status)).length;
   const active = ["running", "paused", "stopping"].includes(state.status);
 
   $("status").textContent = String(state.status || "idle").toUpperCase();
@@ -427,7 +427,7 @@ function render(state) {
     browserStatus === "error" ? "Browser error" : "Browser closed";
   $("openBrowserBtn").disabled = active || ["opening","selecting","ready"].includes(browserStatus);
   $("closeBrowserBtn").disabled = active || !["ready","selecting"].includes(browserStatus);
-  $("startBtn").disabled = active || !queue.length || browserStatus !== "ready" || failed > 0;
+  $("startBtn").disabled = active || !queue.length || browserStatus !== "ready" || failed > 0 || Boolean(state.featureRecovery);
   $("pauseBtn").disabled = state.status !== "running";
   $("resumeBtn").disabled = state.status !== "paused";
   $("stopBtn").disabled = !["running", "paused"].includes(state.status);
@@ -606,6 +606,19 @@ $("closeBrowserBtn").addEventListener("click", async () => {
       : "ChatGPT browser closed.", "success");
   } catch (error) {
     setNotice(error.message, "error");
+  }
+});
+
+$("resumeFeatureDevelopmentBtn").addEventListener("click", async () => {
+  if (!confirm("Reprendre Feature Development ? Auto Developer va d'abord récupérer les réponses déjà reçues et vérifier les commits GitHub existants. Aucun prompt en cours de soumission ne sera renvoyé automatiquement.")) return;
+  const button = $("resumeFeatureDevelopmentBtn");
+  button.disabled = true;
+  try {
+    render(await api("/api/features/resume", {}));
+    setNotice("Reprise Feature Development démarrée. Les étapes déjà soumises sont réconciliées avant toute nouvelle instruction.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+    refreshState();
   }
 });
 
@@ -879,6 +892,20 @@ function renderFeatureProject(project, queue) {
     (project.baseCommit ? '<div class="analysis-meta">Base commit: <code>' + escapeHtml(project.baseCommit.slice(0, 12)) + '</code></div>' : '') +
     (project.error ? '<p class="analysis-warning">' + escapeHtml(project.error) + '</p>' : '');
 
+  const recovery = lastState && lastState.featureRecovery;
+  const recoveryArea = $("featureResumeArea");
+  const resumableItems = (queue || []).filter(item => ["feature", "feature_plan"].includes(item.kind) && item.status === "interrupted");
+  const reviewItems = (queue || []).filter(item => ["feature", "feature_plan"].includes(item.kind) && item.status === "needs_review");
+  const showRecovery = Boolean(recovery || resumableItems.length || reviewItems.length);
+  recoveryArea.hidden = !showRecovery;
+  $("featureResumeStatus").textContent = reviewItems.length
+    ? reviewItems.length + " étape(s) nécessitent une vérification manuelle. La reprise est bloquée pour éviter de renvoyer un prompt déjà traité."
+    : resumableItems.length
+      ? resumableItems.length + " étape(s) interrompue(s). Après reconnexion à la même conversation ChatGPT, les réponses et commits existants seront récupérés avant tout nouvel envoi."
+      : (recovery && recovery.status === "ready" ? "La file peut être reprise en toute sécurité." : "Aucune étape à reprendre.");
+  $("resumeFeatureDevelopmentBtn").disabled = !resumableItems.length || reviewItems.length > 0 ||
+    !lastState || lastState.browserStatus !== "ready" ||
+    ["running", "paused", "stopping"].includes(lastState.status);
   const planReady = project.planStatus === "ready";
   planArea.hidden = !project.planResponse && !["queued", "running", "error"].includes(project.planStatus);
   $("featurePlanStatus").textContent = project.planStatus === "ready"

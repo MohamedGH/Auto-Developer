@@ -4,6 +4,7 @@ const { chromium } = require("playwright");
 const { parseStructuredFindings } = require("./analysis");
 const { extractUnifiedPatch } = require("./fix-pipeline");
 const { extractGithubPushReceipt } = require("./features");
+const { getFeatureResumeAction } = require("./feature-resume");
 
 function normalizeCdpEndpoint(value) {
   const input = String(value || "").trim();
@@ -387,7 +388,7 @@ class AutomationRunner {
     return this.page.locator('[data-message-author-role="user"]').count().catch(() => 0);
   }
 
-  async sendPrompt(prompt) {
+  async sendPrompt(prompt, onAccepted = null) {
     await this.checkpoint();
     const input = await this.findComposer();
     if (!input) throw new Error("The ChatGPT composer is no longer available.");
@@ -423,11 +424,13 @@ class AutomationRunner {
       const currentUserCount = await this.userMessageCount();
       if (currentUserCount > previousUserCount) {
         this.log({ type: "prompt_submitted", characters: prompt.length });
+        if (typeof onAccepted === "function") await onAccepted();
         return;
       }
       const remaining = await this.composerText(input);
       if (!remaining.trim()) {
         this.log({ type: "prompt_submission_cleared", characters: prompt.length });
+        if (typeof onAccepted === "function") await onAccepted();
         return;
       }
       await this.wait(300);
@@ -552,12 +555,34 @@ class AutomationRunner {
         await this.checkpoint();
         const item = this.state.queue[i];
         if (item.status === "completed") continue;
+        const wasInterrupted = item.status === "interrupted";
+        const resumeAction = wasInterrupted && ["feature", "feature_plan"].includes(item.kind)
+          ? getFeatureResumeAction(item)
+          : "submit";
+        if (wasInterrupted && resumeAction === "manual_review") {
+          throw new Error("Reprise bloquée pour " + (item.label || item.id) + " : vérifiez la conversation avant de réinitialiser cette étape.");
+        }
+        if (wasInterrupted && resumeAction === "complete") {
+          item.status = "completed";
+          item.error = null;
+          if (item.kind === "feature") {
+            const completedFeature = this.state.featureProject && this.state.featureProject.features.find(entry => entry.id === item.featureId);
+            if (completedFeature) completedFeature.status = "ci_passed";
+          }
+          this.state.currentIndex = i + 1;
+          this.state.completed = this.state.queue.filter(p => p.status === "completed").length;
+          this.persist();
+          this.log({ type: "feature_resume_reconciled", itemId: item.id, phase: item.execution && item.execution.phase, action: "complete" });
+          continue;
+        }
 
         this.state.currentIndex = i;
         this.state.currentPrompt = item.text;
-        this.reportProgress("queue_prompt", "Préparation de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");
+        this.reportProgress("queue_prompt", wasInterrupted
+          ? "Réconciliation de l'instruction interrompue " + (i + 1) + "/" + this.state.queue.length + "."
+          : "Préparation de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");
         item.status = "running";
-        item.attempts = (item.attempts || 0) + 1;
+        item.attempts = (item.attempts || 0) + (wasInterrupted && resumeAction !== "submit" ? 0 : 1);
         item.error = null;
         if (item.kind === "feature_plan" && this.state.featureProject) {
           this.state.featureProject.planStatus = "running";
@@ -571,13 +596,40 @@ class AutomationRunner {
         this.log({ type: "prompt_started", index: i + 1, prompt: item.text, attempt: item.attempts });
 
         try {
-          this.reportProgress("chatgpt_submission", "Envoi de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");
-          const baseline = await this.assistantSnapshot();
-          await this.sendPrompt(item.text);
-          const response = await this.waitForCompletion(baseline);
+          let response = item.response || "";
+          if (wasInterrupted && resumeAction === "continue_response") {
+            this.log({ type: "feature_resume_response_reused", itemId: item.id, phase: item.execution.phase });
+          } else if (wasInterrupted && resumeAction === "recover_response") {
+            this.reportProgress("resume_chatgpt_response", "Prompt déjà envoyé : récupération de la réponse sans nouvel envoi.");
+            response = await this.waitForCompletion(item.execution.baseline);
+            item.response = response;
+            item.execution.phase = "response_received";
+            item.execution.responseReceivedAt = new Date().toISOString();
+            this.persist();
+          } else {
+            this.reportProgress("chatgpt_submission", "Envoi de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");
+            const baseline = await this.assistantSnapshot();
+            item.execution = {
+              phase: "submitting",
+              baseline,
+              promptFingerprint: require("crypto").createHash("sha256").update(String(item.text || "")).digest("hex"),
+              preparedAt: new Date().toISOString()
+            };
+            this.persist();
+            await this.sendPrompt(item.text, async () => {
+              item.execution.phase = "submitted";
+              item.execution.submittedAt = new Date().toISOString();
+              this.persist();
+              this.log({ type: "prompt_submission_checkpointed", itemId: item.id, index: i + 1 });
+            });
+            response = await this.waitForCompletion(baseline);
+            item.response = response;
+            item.execution.phase = "response_received";
+            item.execution.responseReceivedAt = new Date().toISOString();
+            this.persist();
+          }
 
           item.response = response;
-          item.status = "completed";
           item.error = null;
 
           if (item.kind === "feature_plan" && this.state.featureProject &&
@@ -594,10 +646,16 @@ class AutomationRunner {
             if (typeof this.onFeaturePushed !== "function") {
               throw new Error("Le contrôle automatique du push GitHub n'est pas configuré. La file Feature Development est arrêtée.");
             }
-            const receipt = extractGithubPushReceipt(response);
-            const workflow = await this.onFeaturePushed({ item, receipt, runner: this });
+            const receipt = item.pushReceipt || extractGithubPushReceipt(response);
             item.pushReceipt = receipt;
+            item.execution.phase = "push_verification";
+            item.execution.pushVerificationStartedAt = new Date().toISOString();
+            this.persist();
+            const workflow = await this.onFeaturePushed({ item, receipt, runner: this });
             item.workflowStatus = workflow;
+            item.execution.phase = "push_verified";
+            item.execution.pushVerifiedAt = new Date().toISOString();
+            this.persist();
             item.patch = null;
             item.patchFiles = [];
             item.patchStatus = "not_required";
@@ -648,13 +706,19 @@ class AutomationRunner {
             }
           }
 
+          item.status = "completed";
+          item.error = null;
+          if (item.execution) {
+            item.execution.phase = "completed";
+            item.execution.completedAt = new Date().toISOString();
+          }
           this.state.completed = this.state.queue.filter(p => p.status === "completed").length;
           this.state.currentIndex = i + 1;
           this.state.currentPrompt = null;
           this.persist();
           this.log({ type: "prompt_completed", index: i + 1, response });
         } catch (error) {
-          item.status = "error";
+          item.status = this.stopRequested || (["feature", "feature_plan"].includes(item.kind) && getFeatureResumeAction(item) !== "manual_review") ? "interrupted" : "error";
           item.error = error.message;
           if (item.kind === "feature_plan" && this.state.featureProject) {
             this.state.featureProject.planStatus = "error";
@@ -702,6 +766,7 @@ class AutomationRunner {
       }
 
       this.state.status = "completed";
+      this.state.featureRecovery = null;
       this.reportProgress("queue_completed", "Toutes les instructions de la file ont été traitées.");
       if (this.state.activeOperation && this.state.activeOperation.status === "running") {
         this.state.activeOperation.status = "completed";

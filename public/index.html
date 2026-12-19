@@ -120,6 +120,10 @@
       </div>
       <div class="privacy-note"><strong>Code safety:</strong> source files are cloned into the local <code>workspaces/</code> folder. Sensitive files are excluded from AI context. ChatGPT receives a bounded selection of source files. Review the generated plan before starting. Each direct GitHub push is authorized for main; GitHub Actions must pass before the next feature can run.</div>
       <div id="featureProjectSummary" class="feature-project-summary" hidden></div>
+      <div id="featureResumeArea" class="feature-resume-area" hidden>
+        <div id="featureResumeStatus" class="pipeline-status" role="status"></div>
+        <button class="primary" id="resumeFeatureDevelopmentBtn" disabled>Reprendre automatiquement</button>
+      </div>
       <div id="featurePlanArea" class="feature-plan-area" hidden>
         <div class="section-head compact">
           <div><div class="eyebrow">AI IMPLEMENTATION PLAN</div><h2>Review the plan</h2><p>Check the architecture, affected files, acceptance criteria and manual steps before implementation.</p></div>

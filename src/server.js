@@ -8,6 +8,7 @@ const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, bu
 const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, extractGithubPushReceipt, attachGithubRemote } = require("./features");
 const { collectFeatureRepairBlockers, explainFeatureRepairFailure, summarizeFeatureValidation } = require("./feature-repair-diagnostics");
 const { fetchGithubWorkflowStatus, verifyGithubCommitOnBranch, parseGithubRepository } = require("./github-actions");
+const { recoverFeatureQueue } = require("./feature-resume");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -39,6 +40,7 @@ function defaultState() {
     finishedAt: null,
     analysis: null,
     featureProject: null,
+    featureRecovery: null,
     activeOperation: null,
     settings: { ...DEFAULT_SETTINGS }
   };
@@ -114,6 +116,7 @@ function loadState() {
     }
     loaded.completed = loaded.queue.filter(item => item.status === "completed").length;
     loaded.currentIndex = Math.max(0, Math.min(Number(loaded.currentIndex) || 0, loaded.queue.length));
+    const featureRecovery = !featureRepairInterrupted ? recoverFeatureQueue(loaded) : null;
 
     if (featureRepairInterrupted) {
       loaded.status = "error";
@@ -1023,6 +1026,53 @@ app.post("/api/features/repair-loop", (req, res) => {
   res.json(publicState());
 });
 
+app.post("/api/features/resume", (_req, res) => {
+  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise ||
+      (state.activeOperation && state.activeOperation.status === "running")) {
+    return res.status(409).json({ error: "Une opération est déjà en cours." });
+  }
+  const project = state.featureProject;
+  const items = (state.queue || []).filter(item => ["feature", "feature_plan"].includes(item.kind));
+  if (!project || !items.length) return res.status(409).json({ error: "Aucune file Feature Development à reprendre." });
+  const blocked = items.filter(item => item.status === "needs_review");
+  if (blocked.length) {
+    return res.status(409).json({
+      error: "Reprise automatique suspendue : " + blocked.map(item => item.label || item.id).join(", ") +
+        " nécessite(nt) une vérification manuelle. Vérifiez la conversation puis réinitialisez uniquement les étapes dont le prompt n'a pas déjà été traité."
+    });
+  }
+  const resumable = items.some(item => item.status === "interrupted" || item.status === "pending");
+  if (!resumable) return res.status(409).json({ error: "Aucune étape interrompue ou en attente à reprendre." });
+  if (!project.workspacePath || !fs.existsSync(project.workspacePath)) {
+    return res.status(409).json({ error: "L'espace de travail local est introuvable. La reprise est bloquée pour protéger les modifications." });
+  }
+  if (!runner || state.browserStatus !== "ready") {
+    return res.status(409).json({ error: "Reconnectez ChatGPT et sélectionnez la conversation utilisée par Feature Development avant la reprise." });
+  }
+  const operationId = startTrackedOperation(
+    "Reprise Feature Development",
+    "recovery_reconciliation",
+    "Réconciliation des réponses ChatGPT, des commits et des validations avant de poursuivre."
+  );
+  const firstPending = state.queue.findIndex(item => item.status !== "completed");
+  state.currentIndex = firstPending < 0 ? state.queue.length : firstPending;
+  state.status = "running";
+  state.startedAt = state.startedAt || new Date().toISOString();
+  state.finishedAt = null;
+  state.lastError = null;
+  state.featureRecovery = null;
+  runner.beginRun();
+  persist();
+  log({
+    type: "feature_resume_started",
+    repository: project.repository,
+    currentIndex: state.currentIndex,
+    resumableItems: items.filter(item => item.status === "interrupted").map(item => item.id)
+  });
+  trackBackgroundTask(runner.run(), operationId, "Feature Development resume");
+  res.json(publicState());
+});
+
 app.post("/api/features/push", async (req, res) => {
   if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
     return res.status(409).json({ error: "Stop the prompt runner before publishing feature changes." });
@@ -1894,13 +1944,16 @@ app.post("/api/retry", (req, res) => {
   }
   const requestedId = req.body && req.body.itemId;
   const item = state.queue.find(entry =>
-    entry.status === "error" && (!requestedId || entry.id === requestedId)
+    ["error", "needs_review"].includes(entry.status) && (!requestedId || entry.id === requestedId)
   );
   if (!item) return res.status(404).json({ error: "No matching failed prompt to retry." });
 
   item.status = "pending";
   item.error = null;
   item.response = "";
+  delete item.execution;
+  item.status = "pending";
+  state.featureRecovery = null;
   state.currentIndex = item.index;
   state.currentPrompt = null;
   state.lastError = null;
