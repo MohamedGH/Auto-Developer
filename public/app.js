@@ -904,28 +904,30 @@ function renderFeatureProject(project, queue) {
   if (project.remoteUrl && document.activeElement !== $("featureRemoteUrlAfter")) $("featureRemoteUrlAfter").value = project.remoteUrl;
 
   const featureItems = (queue || []).filter(item => item.kind === "feature");
-  const patchBoxes = Array.from($("featurePatchList").querySelectorAll(".feature-patch-checkbox"));
-  const selectedPatches = new Set(patchBoxes.filter(input => input.checked).map(input => input.value));
   implementationArea.hidden = !featureItems.length && !project.pipeline;
   $("featurePatchList").innerHTML = featureItems.length ? featureItems.map(item => {
     const feature = (project.features || []).find(entry => entry.id === item.featureId);
-    const canApply = item.status === "completed" && item.patchStatus === "ready";
-    return '<label class="feature-patch-row"><input class="feature-patch-checkbox" type="checkbox" value="' + escapeHtml(item.id) + '"' +
-      (selectedPatches.has(item.id) ? " checked" : "") + (!canApply ? " disabled" : "") + '>' +
-      '<span><b>' + escapeHtml(feature ? feature.title : item.label) + '</b><small>' +
-      escapeHtml(canApply ? (item.patchFiles || []).join(", ") : (item.patchError || item.error || item.status)) +
-      '</small></span><i class="task-status ' + (canApply ? "completed" : escapeHtml(item.status)) + '">' +
-      escapeHtml(item.patchStatus || item.status) + '</i></label>';
+    const receipt = item.pushReceipt || null;
+    const workflow = item.workflowStatus || null;
+    const detail = receipt
+      ? "Commit " + receipt.commit.slice(0, 12) + " · " + (workflow && workflow.status === "success" ? "GitHub Actions réussi" : "Push effectué")
+      : (item.error || (item.status === "running" ? "ChatGPT implémente et pousse cette fonctionnalité…" : item.status));
+    const status = workflow && workflow.status === "success" ? "completed" : item.status;
+    const commitUrl = receipt ? "https://github.com/" + receipt.repository + "/commit/" + receipt.commit : "";
+    return '<div class="feature-patch-row"><span><b>' + escapeHtml(feature ? feature.title : item.label) + '</b><small>' +
+      escapeHtml(detail) + '</small>' +
+      (commitUrl ? '<a href="' + escapeHtml(commitUrl) + '" target="_blank" rel="noopener noreferrer">Voir le commit GitHub</a>' : '') +
+      '</span><i class="task-status ' + escapeHtml(status) + '">' +
+      escapeHtml(workflow && workflow.status === "success" ? "CI passed" : (item.status || "pending")) + '</i></div>';
   }).join("") : '<div class="empty-state">No implementation tasks yet. Complete the plan and generate the task queue.</div>';
-  const selectedCount = $("featurePatchList").querySelectorAll(".feature-patch-checkbox:checked").length;
-  $("featurePatchCount").textContent = selectedCount + " valid patch(es) selected";
-  $("applyFeaturePatchesBtn").disabled = selectedCount === 0 || Boolean(project.pipeline) ||
-    ["running", "paused", "stopping"].includes(lastState && lastState.status);
+  $("featurePatchCount").textContent = featureItems.filter(item => item.workflowStatus && item.workflowStatus.status === "success").length + " feature(s) poussée(s) et validée(s) par GitHub Actions";
+  $("applyFeaturePatchesBtn").hidden = true;
+  $("applyFeaturePatchesBtn").disabled = true;
 
   const pipeline = project.pipeline;
   if (!pipeline) {
-    $("featurePipelineBadge").textContent = "Awaiting patches";
-    $("featurePatchStatus").textContent = "Run the implementation tasks in ChatGPT. Review patch responses and select valid patches to apply.";
+    $("featurePipelineBadge").textContent = "Direct GitHub push";
+    $("featurePatchStatus").textContent = "Chaque tâche est poussée séparément sur main. La tâche suivante attend la réussite de tous les workflows GitHub Actions du commit courant.";
     $("featureChangedFiles").innerHTML = "";
     $("featureValidationArea").hidden = true; $("featurePublishArea").hidden = true;
     return;

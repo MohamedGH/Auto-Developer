@@ -3,6 +3,7 @@ const fs = require("fs");
 const { chromium } = require("playwright");
 const { parseStructuredFindings } = require("./analysis");
 const { extractUnifiedPatch } = require("./fix-pipeline");
+const { extractGithubPushReceipt } = require("./features");
 
 function normalizeCdpEndpoint(value) {
   const input = String(value || "").trim();
@@ -69,7 +70,7 @@ function selectBrowserPage(browser, contextIndex, pageIndex) {
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 class AutomationRunner {
-  constructor({ state, persist, log, browserType = chromium }) {
+  constructor({ state, persist, log, browserType = chromium, onFeaturePushed = null }) {
     this.browserType = browserType;
     this.browser = null;
     this.connectionMode = null;
@@ -77,6 +78,7 @@ class AutomationRunner {
     this.state = state;
     this.persist = persist;
     this.log = log;
+    this.onFeaturePushed = onFeaturePushed;
     this.stopRequested = false;
     this.pauseRequested = false;
     this.pauseWaiters = [];
@@ -589,22 +591,26 @@ class AutomationRunner {
 
           if (item.kind === "feature" && this.state.featureProject) {
             const feature = this.state.featureProject.features.find(entry => entry.id === item.featureId);
-            try {
-              const parsedPatch = extractUnifiedPatch(response);
-              item.patch = parsedPatch.patch;
-              item.patchFiles = parsedPatch.files;
-              item.patchStatus = "ready";
-              item.patchError = null;
-              if (feature) feature.status = "patch_ready";
-              this.log({ type: "feature_patch_ready", featureId: item.featureId, files: parsedPatch.files });
-            } catch (patchError) {
-              item.patch = null;
-              item.patchFiles = [];
-              item.patchStatus = "invalid";
-              item.patchError = patchError.message;
-              if (feature) feature.status = "needs_revision";
-              this.log({ type: "feature_patch_invalid", featureId: item.featureId, message: patchError.message });
+            if (typeof this.onFeaturePushed !== "function") {
+              throw new Error("Le contrôle automatique du push GitHub n'est pas configuré. La file Feature Development est arrêtée.");
             }
+            const receipt = extractGithubPushReceipt(response);
+            const workflow = await this.onFeaturePushed({ item, receipt, runner: this });
+            item.pushReceipt = receipt;
+            item.workflowStatus = workflow;
+            item.patch = null;
+            item.patchFiles = [];
+            item.patchStatus = "not_required";
+            item.patchError = null;
+            if (feature) feature.status = "ci_passed";
+            this.log({
+              type: "feature_github_push_and_ci_passed",
+              featureId: item.featureId,
+              repository: receipt.repository,
+              branch: receipt.branch,
+              commit: receipt.commit,
+              workflowStatus: workflow.status
+            });
           }
 
           if (item.kind === "analysis" && this.state.analysis) {

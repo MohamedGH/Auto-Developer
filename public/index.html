@@ -80,7 +80,7 @@
         <div>
           <div class="eyebrow">FEATURE DEVELOPMENT</div>
           <h2>Develop from a feature backlog</h2>
-          <p>Describe what the application should do. Auto Developer inspects the project, asks ChatGPT for a plan, generates patches, then validates them locally.</p>
+          <p>Describe what the application should do. Auto Developer inspects the project, asks ChatGPT for a plan, then requests one direct GitHub push per feature and waits for GitHub Actions before continuing.</p>
         </div>
         <span class="analysis-badge">Feature Manager · v1.8</span>
       </div>
@@ -118,7 +118,7 @@
         <span>1–15 requests · Prefix a line with [critical], [high], [medium] or [low] to set priority.</span>
         <button class="primary" id="prepareFeaturesBtn">Analyze project and prepare plan</button>
       </div>
-      <div class="privacy-note"><strong>Code safety:</strong> source files are cloned into the local <code>workspaces/</code> folder. Sensitive files are excluded from AI context. ChatGPT receives a bounded selection of source files. Review the generated plan and patch before applying. Project-defined validation commands require explicit confirmation.</div>
+      <div class="privacy-note"><strong>Code safety:</strong> source files are cloned into the local <code>workspaces/</code> folder. Sensitive files are excluded from AI context. ChatGPT receives a bounded selection of source files. Review the generated plan before starting. Each direct GitHub push is authorized for main; GitHub Actions must pass before the next feature can run.</div>
       <div id="featureProjectSummary" class="feature-project-summary" hidden></div>
       <div id="featurePlanArea" class="feature-plan-area" hidden>
         <div class="section-head compact">
@@ -143,13 +143,13 @@
       </div>
       <div id="featureImplementationArea" class="feature-implementation-area" hidden>
         <div class="section-head compact">
-          <div><div class="eyebrow">LOCAL FEATURE PATCHES</div><h2>Apply and validate implementation</h2><p>Select completed feature patches. The selected patches are checked and applied together against the analyzed base commit.</p></div>
+          <div><div class="eyebrow">DIRECT GITHUB PUSH</div><h2>Push and validate each feature</h2><p>Each feature is committed and pushed directly to main. The next feature stays blocked until every GitHub Actions workflow for the commit succeeds.</p></div>
           <span class="analysis-badge" id="featurePipelineBadge">Awaiting patches</span>
         </div>
         <div id="featurePatchStatus" class="pipeline-status">Generate the implementation tasks, run them in ChatGPT, then select valid patches below.</div>
         <div id="featurePatchList" class="feature-patch-list"></div>
         <div class="pipeline-action-row">
-          <button class="primary" id="applyFeaturePatchesBtn" disabled>Apply selected feature patches locally</button>
+          <button class="primary" id="applyFeaturePatchesBtn" disabled hidden>Apply patches locally (disabled in direct-push mode)</button>
           <span id="featurePatchCount" class="analysis-state">0 valid patches selected</span>
         </div>
         <div id="featureChangedFiles" class="pipeline-files"></div>

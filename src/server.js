@@ -5,9 +5,9 @@ const crypto = require("crypto");
 const { AutomationRunner } = require("./automation");
 const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt } = require("./analysis");
 const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
-const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, attachGithubRemote } = require("./features");
+const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, extractGithubPushReceipt, attachGithubRemote } = require("./features");
 const { collectFeatureRepairBlockers, explainFeatureRepairFailure, summarizeFeatureValidation } = require("./feature-repair-diagnostics");
-const { fetchGithubWorkflowStatus } = require("./github-actions");
+const { fetchGithubWorkflowStatus, parseGithubRepository } = require("./github-actions");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -222,6 +222,79 @@ function trackBackgroundTask(task, operationId, label) {
   return tracked;
 }
 
+async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) {
+  const project = state.featureProject;
+  if (!project) throw new Error("Aucun projet Feature Development actif pour vérifier le push.");
+  const targetUrl = project.mode === "local_new" ? project.remoteUrl : project.repoUrl;
+  if (!targetUrl) throw new Error("Aucun dépôt GitHub distant n'est configuré. Pour un nouveau projet, rattachez d'abord un dépôt GitHub.");
+  const target = parseGithubRepository(targetUrl);
+  if (receipt.repository.toLowerCase() !== target.fullName.toLowerCase()) {
+    throw new Error("Le reçu de push cible " + receipt.repository + " au lieu du dépôt demandé " + target.fullName + ".");
+  }
+  if (receipt.branch !== "main" || project.branch !== "main") {
+    throw new Error("Le push automatique est autorisé uniquement sur main. Branche demandée : " + receipt.branch + ".");
+  }
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const pollCommit = async sha => {
+    const started = Date.now();
+    let latest = null;
+    while (Date.now() - started < 5 * 60 * 1000) {
+      await activeRunner.checkpoint();
+      latest = await fetchGithubWorkflowStatus({ repositoryUrl: targetUrl, commitSha: sha });
+      if (latest.status === "success" || latest.status === "failure" || latest.status === "skipped") return latest;
+      activeRunner.reportProgress("github_actions_wait", "Attente des GitHub Actions pour " + sha.slice(0, 12) + ". " + latest.message);
+      await pause(5000);
+    }
+    throw new Error("Délai dépassé : aucun résultat final GitHub Actions n'a été obtenu pour le commit " + sha.slice(0, 12) + ". " + (latest && latest.message || ""));
+  };
+
+  let currentReceipt = receipt;
+  for (let repair = 0; repair <= 3; repair++) {
+    const workflow = await pollCommit(currentReceipt.commit);
+    if (workflow.status === "success") {
+      return {
+        status: "success",
+        repository: target.fullName,
+        branch: "main",
+        commit: currentReceipt.commit,
+        checkedAt: workflow.checkedAt,
+        runs: workflow.runs
+      };
+    }
+    if (workflow.status !== "failure" || repair === 3) {
+      throw new Error("La validation GitHub Actions n'est pas verte pour " + currentReceipt.commit.slice(0, 12) + " : " + workflow.message + " " + (workflow.action || ""));
+    }
+
+    log({
+      type: "feature_github_ci_repair_requested",
+      featureId: item.featureId,
+      repository: target.fullName,
+      failedCommit: currentReceipt.commit,
+      attempt: repair + 1
+    });
+    const repairPrompt = [
+      "La fonctionnalité est poussée sur GitHub, mais ses GitHub Actions ont échoué.",
+      "Diagnostique l'échec sur le dépôt réel, corrige directement les fichiers via les outils GitHub, crée un nouveau commit et pousse-le sur main. Ne retourne aucun patch.",
+      "Dépôt : " + target.fullName,
+      "Branche : main",
+      "Fonctionnalité : " + (item.label || item.featureId),
+      "Commit en échec : " + currentReceipt.commit,
+      "Résultat Actions exact :",
+      JSON.stringify(workflow, null, 2).slice(0, 24000),
+      "Inspecte les jobs et logs des workflows en échec via les outils GitHub avant de corriger. Préserve les commits précédents et utilise la tête actuelle de main comme parent.",
+      "Après le push réussi, retourne exactement un bloc <AUTO_DEVELOPER_GITHUB_PUSH>{\"repository\":\"owner/repository\",\"branch\":\"main\",\"commit\":\"40-character-sha\",\"url\":\"commit-url\"}</AUTO_DEVELOPER_GITHUB_PUSH> avec les vraies valeurs.",
+      "Si tu ne peux pas effectuer le push, explique le blocage sans fournir de patch."
+    ].join("\n");
+    activeRunner.reportProgress("github_ci_repair", "GitHub Actions a échoué. ChatGPT diagnostique les logs et pousse un correctif (" + (repair + 1) + "/3).");
+    const repairResponse = await activeRunner.generateRepairResponse(repairPrompt);
+    currentReceipt = extractGithubPushReceipt(repairResponse);
+    if (currentReceipt.repository.toLowerCase() !== target.fullName.toLowerCase() || currentReceipt.branch !== "main") {
+      throw new Error("Le correctif ChatGPT n'a pas été poussé sur le dépôt et la branche attendus.");
+    }
+  }
+  throw new Error("La boucle de réparation GitHub a atteint sa limite.");
+}
+
 function publicState() {
   const safeAnalysis = state.analysis ? { ...state.analysis } : null;
   if (safeAnalysis) { delete safeAnalysis.workspacePath; delete safeAnalysis.promptPath; if (safeAnalysis.patchPipeline) delete safeAnalysis.patchPipeline.patchPath; }
@@ -354,13 +427,16 @@ app.post("/api/features/queue", (req, res) => {
   if (!project || project.planStatus !== "ready" || !project.workspacePath || !project.planResponse) {
     return res.status(409).json({ error: "Complete the feature planning prompt in ChatGPT before generating implementation tasks." });
   }
+  if (project.branch !== "main") return res.status(409).json({ error: "Le mode push automatique est autorisé uniquement sur la branche main." });
+  if (project.mode === "local_new" && !project.remoteUrl) return res.status(409).json({ error: "Rattachez d'abord un dépôt GitHub distant avant de lancer les pushes automatiques." });
   try {
     const context = collectFeatureContext(project.workspacePath);
+    const targetRepository = parseGithubRepository(project.mode === "local_new" ? project.remoteUrl : project.repoUrl).fullName;
     const items = project.features.map((feature, index) => ({
       id: crypto.randomUUID(), kind: "feature", featureId: feature.id,
       label: "[" + feature.priority.toUpperCase() + "] " + feature.title,
       text: buildFeatureImplementationPrompt({
-        name: project.name, repository: project.repository, branch: project.branch,
+        name: project.name, repository: targetRepository, branch: "main",
         baseCommit: project.baseCommit, stack: context.stack, features: [feature],
         planResponse: project.planResponse, contextFiles: context.contextFiles
       }),
@@ -1567,7 +1643,7 @@ app.post("/api/browser/extension/connect", async (req, res) => {
   if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
   if (runner && (runner.context || runner.browser)) return res.status(409).json({ error: "Disconnect the current browser session before connecting another profile." });
 
-  if (!runner) runner = new AutomationRunner({ state, persist, log });
+  if (!runner) runner = new AutomationRunner({ state, persist, log, onFeaturePushed: verifyFeatureGithubPush });
   state.browserStatus = "opening";
   state.browserMode = null;
   state.lastError = null;
@@ -1630,7 +1706,7 @@ app.post("/api/browser/tabs", async (req, res) => {
   }
   if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
 
-  const discoveryRunner = new AutomationRunner({ state, persist, log });
+  const discoveryRunner = new AutomationRunner({ state, persist, log, onFeaturePushed: verifyFeatureGithubPush });
   try {
     const tabs = await discoveryRunner.listBrowserTabs(req.body && req.body.endpoint);
     log({ type: "browser_tabs_discovered", count: tabs.length });
@@ -1657,7 +1733,7 @@ app.post("/api/browser/attach", async (req, res) => {
     return res.status(400).json({ error: "Find the open tabs and select one before connecting." });
   }
 
-  if (!runner) runner = new AutomationRunner({ state, persist, log });
+  if (!runner) runner = new AutomationRunner({ state, persist, log, onFeaturePushed: verifyFeatureGithubPush });
   state.browserStatus = "opening";
   state.browserMode = null;
   state.lastError = null;
@@ -1698,7 +1774,7 @@ app.post("/api/browser/open", async (_req, res) => {
   }
   if (runnerPromise) return res.status(409).json({ error: "The browser is already being opened." });
 
-  if (!runner) runner = new AutomationRunner({ state, persist, log });
+  if (!runner) runner = new AutomationRunner({ state, persist, log, onFeaturePushed: verifyFeatureGithubPush });
   state.browserStatus = "opening";
   state.lastError = null;
   persist();

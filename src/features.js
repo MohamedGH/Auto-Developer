@@ -125,30 +125,59 @@ function buildFeatureImplementationPrompt(input) {
   const features = input.features.map((feature, index) =>
     (index + 1) + ". [" + feature.priority.toUpperCase() + "] " + feature.id + " — " + feature.title + "\nRequest: " + feature.description
   ).join("\n\n");
-  const context = input.contextFiles.map(file => "### FILE: " + file.path + "\n~~~text\n" + file.content + "\n~~~").join("\n\n");
+  const context = input.contextFiles.map(file => "### CONTEXT SNAPSHOT (NOT AUTHORITATIVE): " + file.path + "\n~~~text\n" + file.content + "\n~~~").join("\n\n");
   return [
-    "Implement the user's approved feature backlog in the repository below. You are proposing code changes for Auto Developer to validate and apply locally.",
-    "Repository: " + input.repository, "Branch: " + input.branch, "Project: " + input.name,
-    "Detected stack: " + input.stack.join(", "), "Base commit: " + input.baseCommit,
-    "", "REQUESTED FEATURES:", features,
-    "", "ARCHITECTURE AND IMPLEMENTATION PLAN FROM THE PREVIOUS REVIEW:",
-    String(input.planResponse || "No separate plan was returned. Derive a conservative plan from the source context.").slice(0, 18000),
-    "", "CURRENT SOURCE SNAPSHOTS:", context,
-    "", "MANDATORY IMPLEMENTATION REQUIREMENTS:",
-    "1. Inspect the repository's actual structure and follow its naming, architecture, coding, styling, and testing conventions.",
-    "2. Implement all requested features coherently. Do not silently omit a feature; explicitly explain any blocked requirement.",
-    "3. Keep the diff focused. Preserve existing behavior and public interfaces unless a requested feature requires a deliberate compatible change.",
-    "4. Add or update meaningful regression tests for changed behavior. Do not delete, weaken, skip, or rewrite existing tests merely to make them pass.",
-    "5. Include loading, empty, success, and error states where relevant; make UI responsive and keyboard accessible.",
-    "6. Validate input and permissions at the correct trust boundary. Never hardcode credentials or introduce insecure defaults.",
-    "7. Add database migrations only when the project actually uses a migration system. Do not invent production secrets or infrastructure.",
-    "8. Do not modify .github/workflows, credentials, .env files, lockfiles, package manifests, or dependency versions unless a feature genuinely requires it. Explain required dependency changes separately instead of changing them silently.",
-    "9. If a necessary file is not in the supplied context, do not fabricate its contents. Prefer a small new file over replacing a large unseen file.",
-    "10. Do not claim files have been changed, tests have been executed, or GitHub has been updated. Auto Developer will apply and validate the patch locally.",
-    "11. Return one complete standard unified Git diff applicable to the exact base commit above, containing every file change for this feature.",
-    "12. Return the patch inside exactly one <AUTO_DEVELOPER_PATCH> block with a diff code fence. Put no explanatory text inside the diff fence. If the task cannot be implemented safely, return an empty marker and explain why.",
-    "", "After the patch, summarize the implementation, tests added, remaining manual setup, and any feature not completed."
+    "You are implementing one approved feature for Auto Developer. You must modify the GitHub repository directly and push a commit. Do not return a patch.",
+    "TARGET REPOSITORY: " + input.repository,
+    "TARGET BRANCH: " + input.branch,
+    "Project: " + input.name,
+    "Detected stack: " + input.stack.join(", "),
+    "Initial analyzed commit (context only; the branch may have advanced after earlier tasks): " + input.baseCommit,
+    "",
+    "APPROVED FEATURE:", features,
+    "",
+    "APPROVED IMPLEMENTATION PLAN:", String(input.planResponse || "No separate plan was returned.").slice(0, 18000),
+    "",
+    "MANDATORY GITHUB WORKFLOW:",
+    "1. Use the connected GitHub tools to inspect the CURRENT HEAD of the target repository and branch, then read the actual current versions of every relevant file. The supplied snapshots below are only orientation and may be stale.",
+    "2. Implement this feature directly in the GitHub repository using GitHub file/tree/commit operations. Do not produce a unified diff, code patch, patch block, or instructions for a human to apply.",
+    "3. Preserve all earlier commits and changes. Create exactly one new commit for this feature, based on the latest branch HEAD, and push it directly to the target branch using a non-force update / expected-head check. If the branch moved during the operation, re-read it and safely rebuild the commit; never force-push.",
+    "4. Add or update meaningful regression tests. Never delete, weaken, skip, or rewrite existing tests merely to make them pass.",
+    "5. Follow repository conventions; preserve security, data integrity, backward compatibility, accessibility and responsive behavior.",
+    "6. Do not change workflow files, secrets, credentials, .env files, lockfiles, dependency manifests, or dependency versions unless genuinely required by this feature. Explain any unavoidable setup separately.",
+    "7. Do not claim a push succeeded unless the GitHub write operation succeeded and you have the exact resulting commit SHA.",
+    "8. If GitHub tools are unavailable, repository access is denied, the branch is not the requested branch, or a safe push cannot be completed, STOP. Do not fall back to a patch. Explain the exact blocker.",
+    "",
+    "REQUIRED SUCCESS RECEIPT:",
+    "Only after the commit is pushed, return exactly one machine-readable block:",
+    "<AUTO_DEVELOPER_GITHUB_PUSH>",
+    "{\"repository\":\"owner/repository\",\"branch\":\"main\",\"commit\":\"40-character-commit-sha\",\"url\":\"https://github.com/owner/repository/commit/sha\"}",
+    "</AUTO_DEVELOPER_GITHUB_PUSH>",
+    "Use the actual repository, branch and full 40-character SHA. Do not fabricate values. If no push occurred, do not emit this block.",
+    "",
+    "After the receipt, summarize the implementation, changed files, tests added, and any remaining manual setup.",
+    "",
+    "INITIAL SOURCE CONTEXT (reference only; fetch current files from GitHub before editing):", context
   ].join("\n");
+}
+
+function extractGithubPushReceipt(response) {
+  const text = String(response || "");
+  const openTag = "<AUTO_DEVELOPER_GITHUB_PUSH>";
+  const closeTag = "</AUTO_DEVELOPER_GITHUB_PUSH>";
+  const start = text.indexOf(openTag);
+  const end = start < 0 ? -1 : text.indexOf(closeTag, start + openTag.length);
+  if (start < 0 || end < 0) throw new Error("ChatGPT n'a fourni aucun reçu de push GitHub. Aucun patch local ne sera accepté.");
+  let receipt;
+  try { receipt = JSON.parse(text.slice(start + openTag.length, end).trim()); }
+  catch { throw new Error("Le reçu de push GitHub n'est pas un JSON valide."); }
+  const repository = String(receipt.repository || "").trim();
+  const branch = String(receipt.branch || "").trim();
+  const commit = String(receipt.commit || "").trim();
+  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repository)) throw new Error("Le reçu GitHub contient un nom de dépôt invalide.");
+  if (!/^[a-f0-9]{40}$/i.test(commit)) throw new Error("Le reçu GitHub doit contenir le SHA complet de 40 caractères du commit poussé.");
+  if (!branch) throw new Error("Le reçu GitHub ne précise pas la branche poussée.");
+  return { repository, branch, commit: commit.toLowerCase(), url: String(receipt.url || "").trim() };
 }
 
 async function attachGithubRemote(input) {
@@ -166,5 +195,5 @@ async function attachGithubRemote(input) {
 
 module.exports = {
   slugifyProjectName, normalizeFeatureRequests, createLocalFeatureProject,
-  collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, attachGithubRemote
+  collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, extractGithubPushReceipt, attachGithubRemote
 };
