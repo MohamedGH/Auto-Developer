@@ -29,6 +29,14 @@ function recoverFeatureQueue(state) {
     const action = getFeatureResumeAction(item);
     item.status = action === "manual_review" ? "needs_review" : "interrupted";
     item.error = action === "manual_review" ? "Cette étape ne peut pas être reprise en sécurité. Vérifiez la conversation avant de la réinitialiser." : "Étape interrompue. Elle sera réconciliée avant tout nouvel envoi.";
+    if (item.kind === "feature" && state.featureProject && Array.isArray(state.featureProject.features)) {
+      const feature = state.featureProject.features.find(entry => entry.id === item.featureId);
+      if (feature) feature.status = action === "manual_review" ? "needs_review" : "interrupted";
+    }
+    if (item.kind === "feature_plan" && state.featureProject) {
+      state.featureProject.planStatus = action === "manual_review" ? "error" : "interrupted";
+      state.featureProject.status = action === "manual_review" ? "error" : "interrupted";
+    }
     items.push({ id: item.id, label: item.label || item.kind, action, status: item.status });
   }
   const firstPending = (state.queue || []).findIndex(item => item.status !== "completed");

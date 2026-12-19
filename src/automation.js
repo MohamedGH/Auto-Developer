@@ -549,6 +549,23 @@ class AutomationRunner {
       await this.waitForComposer(15000);
       this.browserReady = true;
       this.state.browserStatus = "ready";
+      const featureQueueActive = this.state.queue.some(item => ["feature", "feature_plan"].includes(item.kind));
+      if (featureQueueActive && this.state.featureProject) {
+        const normalizeConversationUrl = value => {
+          try {
+            const parsed = new URL(String(value || ""));
+            parsed.search = "";
+            parsed.hash = "";
+            return parsed.origin + parsed.pathname.replace(/\/$/, "");
+          } catch { return ""; }
+        };
+        const currentConversationUrl = this.page.url();
+        const expectedConversationUrl = this.state.featureProject.chatConversationUrl;
+        if (expectedConversationUrl && normalizeConversationUrl(expectedConversationUrl) !== normalizeConversationUrl(currentConversationUrl)) {
+          throw new Error("La reprise est bloquée : la conversation ChatGPT sélectionnée ne correspond pas à celle utilisée avant l'interruption. Rouvrez la conversation d'origine.");
+        }
+        if (!expectedConversationUrl) this.state.featureProject.chatConversationUrl = currentConversationUrl;
+      }
       this.persist();
 
       for (let i = this.state.currentIndex; i < this.state.queue.length; i++) {
@@ -605,6 +622,8 @@ class AutomationRunner {
             item.response = response;
             item.execution.phase = "response_received";
             item.execution.responseReceivedAt = new Date().toISOString();
+            item.execution.conversationUrl = this.page.url();
+            if (this.state.featureProject) this.state.featureProject.chatConversationUrl = this.page.url();
             this.persist();
           } else {
             this.reportProgress("chatgpt_submission", "Envoi de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");
@@ -613,12 +632,15 @@ class AutomationRunner {
               phase: "submitting",
               baseline,
               promptFingerprint: require("crypto").createHash("sha256").update(String(item.text || "")).digest("hex"),
-              preparedAt: new Date().toISOString()
+              preparedAt: new Date().toISOString(),
+              conversationUrl: this.page.url()
             };
             this.persist();
             await this.sendPrompt(item.text, async () => {
               item.execution.phase = "submitted";
               item.execution.submittedAt = new Date().toISOString();
+              item.execution.conversationUrl = this.page.url();
+              if (this.state.featureProject) this.state.featureProject.chatConversationUrl = this.page.url();
               this.persist();
               this.log({ type: "prompt_submission_checkpointed", itemId: item.id, index: i + 1 });
             });

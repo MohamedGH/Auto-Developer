@@ -1,6 +1,6 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.16.0",
+  "version": "1.16.1",
   "private": true,
   "description": "Resilient ChatGPT-assisted repository automation with verified direct GitHub pushes and strict Actions gating",
   "main": "src/server.js",
