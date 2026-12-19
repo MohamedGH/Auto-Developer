@@ -7,7 +7,7 @@ const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt }
 const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
 const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, extractGithubPushReceipt, attachGithubRemote } = require("./features");
 const { collectFeatureRepairBlockers, explainFeatureRepairFailure, summarizeFeatureValidation } = require("./feature-repair-diagnostics");
-const { fetchGithubWorkflowStatus, parseGithubRepository } = require("./github-actions");
+const { fetchGithubWorkflowStatus, verifyGithubCommitOnBranch, parseGithubRepository } = require("./github-actions");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -238,18 +238,31 @@ async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) 
   const pollCommit = async sha => {
     const started = Date.now();
     let latest = null;
+    let stableSignature = null;
+    let stableSuccessCount = 0;
     while (Date.now() - started < 5 * 60 * 1000) {
       await activeRunner.checkpoint();
       latest = await fetchGithubWorkflowStatus({ repositoryUrl: targetUrl, commitSha: sha });
-      if (latest.status === "success" || latest.status === "failure" || latest.status === "skipped") return latest;
-      activeRunner.reportProgress("github_actions_wait", "Attente des GitHub Actions pour " + sha.slice(0, 12) + ". " + latest.message);
+      if (latest.status === "failure" || latest.status === "skipped") return latest;
+      if (latest.status === "success") {
+        const signature = latest.runs.map(run => String(run.id) + ":" + String(run.conclusion)).sort().join("|");
+        stableSuccessCount = signature === stableSignature ? stableSuccessCount + 1 : 1;
+        stableSignature = signature;
+        if (stableSuccessCount >= 3) return latest;
+        activeRunner.reportProgress("github_actions_stabilizing", "Tous les workflows visibles sont réussis. Vérification de stabilité " + stableSuccessCount + "/3 pour détecter les workflows déclenchés avec retard.");
+      } else {
+        stableSignature = null;
+        stableSuccessCount = 0;
+        activeRunner.reportProgress("github_actions_wait", "Attente des GitHub Actions pour " + sha.slice(0, 12) + ". " + latest.message);
+      }
       await pause(5000);
     }
-    throw new Error("Délai dépassé : aucun résultat final GitHub Actions n'a été obtenu pour le commit " + sha.slice(0, 12) + ". " + (latest && latest.message || ""));
+    throw new Error("Délai dépassé : les workflows GitHub Actions n'ont pas atteint un état stable et vérifié pour le commit " + sha.slice(0, 12) + ". " + (latest && latest.message || ""));
   };
 
   let currentReceipt = receipt;
   for (let repair = 0; repair <= 3; repair++) {
+    await verifyGithubCommitOnBranch({ repositoryUrl: targetUrl, commitSha: currentReceipt.commit, branch: "main" });
     const workflow = await pollCommit(currentReceipt.commit);
     if (workflow.status === "success") {
       return {
@@ -287,7 +300,9 @@ async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) 
     ].join("\n");
     activeRunner.reportProgress("github_ci_repair", "GitHub Actions a échoué. ChatGPT diagnostique les logs et pousse un correctif (" + (repair + 1) + "/3).");
     const repairResponse = await activeRunner.generateRepairResponse(repairPrompt);
-    currentReceipt = extractGithubPushReceipt(repairResponse);
+    const repairedReceipt = extractGithubPushReceipt(repairResponse);
+    if (repairedReceipt.commit === currentReceipt.commit) throw new Error("ChatGPT a renvoyé le même SHA après réparation : aucun nouveau commit correctif n'a été poussé.");
+    currentReceipt = repairedReceipt;
     if (currentReceipt.repository.toLowerCase() !== target.fullName.toLowerCase() || currentReceipt.branch !== "main") {
       throw new Error("Le correctif ChatGPT n'a pas été poussé sur le dépôt et la branche attendus.");
     }

@@ -18,24 +18,49 @@ function summarizeWorkflowRuns(runs) {
     runs: []
   };
   const active = list.filter(run => run.status !== "completed");
-  const failures = list.filter(run => run.status === "completed" && run.conclusion && !["success", "neutral", "skipped"].includes(run.conclusion));
-  const allSkipped = list.every(run => run.status === "completed" && run.conclusion === "skipped");
-  const status = active.length ? "running" : failures.length ? "failure" : allSkipped ? "skipped" : "success";
+  const skipped = list.filter(run => run.status === "completed" && run.conclusion === "skipped");
+  const failures = list.filter(run => run.status === "completed" && run.conclusion !== "success" && run.conclusion !== "skipped");
+  const status = active.length ? "running" : failures.length ? "failure" : skipped.length ? "skipped" : "success";
   const message = status === "running"
     ? active.length + " workflow(s) toujours en cours. Le résultat final n'est pas encore disponible."
     : status === "failure"
-      ? failures.length + " workflow(s) ont échoué ou ont été annulés."
+      ? failures.length + " workflow(s) n'ont pas réussi (échec, annulation ou résultat non concluant)."
       : status === "skipped"
-        ? "Les workflows associés au commit ont tous été ignorés."
+        ? skipped.length + " workflow(s) ont été ignorés : la validation globale est refusée."
         : "Tous les workflows GitHub Actions associés à ce commit sont terminés avec succès.";
   const action = status === "running"
-    ? "Relancez la vérification après la fin des jobs pour obtenir le résultat final."
+    ? "Attendez la fin de tous les workflows."
     : status === "failure"
-      ? "Ouvrez le workflow en échec, consultez le job et ses logs, puis corrigez le problème avant un nouveau push."
+      ? "Ouvrez chaque workflow non réussi, consultez le job et ses logs, puis corrigez le problème avant un nouveau push."
       : status === "skipped"
-        ? "Vérifiez les conditions if du workflow et les filtres de branches/chemins si cette exécution était inattendue."
-        : "Les workflows associés à ce commit sont réussis. Consultez les détails pour vérifier chaque job.";
+        ? "Vérifiez les conditions if et les filtres de branches/chemins. Un workflow ignoré ne valide pas la tâche."
+        : "Tous les workflows associés au commit sont réussis.";
   return { status, conclusion: status === "success" ? "success" : status === "failure" ? "failure" : status === "skipped" ? "skipped" : null, message, action, runs: list };
+}
+async function verifyGithubCommitOnBranch({ repositoryUrl, commitSha, branch = "main", token = process.env.GITHUB_TOKEN, fetchImpl = globalThis.fetch }) {
+  if (typeof fetchImpl !== "function") throw new Error("La fonction fetch n'est pas disponible dans cette version de Node.js.");
+  const repository = parseGithubRepository(repositoryUrl);
+  const sha = String(commitSha || "").trim();
+  const targetBranch = String(branch || "").trim();
+  if (!/^[a-f0-9]{40}$/i.test(sha)) throw new Error("La vérification du dépôt exige le SHA complet de 40 caractères.");
+  if (!/^[A-Za-z0-9._/-]{1,200}$/.test(targetBranch) || targetBranch.includes("..")) throw new Error("Le nom de branche à vérifier est invalide.");
+  const base = "https://api.github.com/repos/" + encodeURIComponent(repository.owner) + "/" + encodeURIComponent(repository.repo);
+  const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Auto-Developer" };
+  if (token) headers.Authorization = "Bearer " + token;
+  const request = async url => {
+    const response = await fetchImpl(url, { headers, signal: AbortSignal.timeout(15000) });
+    if (response.status === 401 || response.status === 403) throw new Error("GitHub refuse l'accès au dépôt (" + response.status + "). Pour un dépôt privé, configurez GITHUB_TOKEN avec Contents: read et Actions: read.");
+    if (response.status === 404) throw new Error("GitHub ne trouve pas le commit ou la branche demandée. Le push annoncé n'est pas vérifiable.");
+    if (!response.ok) throw new Error("Impossible de vérifier le commit dans GitHub : HTTP " + response.status + ".");
+    return response.json();
+  };
+  const commit = await request(base + "/commits/" + encodeURIComponent(sha));
+  if (String(commit.sha || "").toLowerCase() !== sha.toLowerCase()) throw new Error("GitHub a retourné un SHA différent du commit annoncé.");
+  const comparison = await request(base + "/compare/" + encodeURIComponent(sha) + "..." + encodeURIComponent(targetBranch));
+  if (!["ahead", "identical"].includes(comparison.status)) {
+    throw new Error("Le commit " + sha.slice(0, 12) + " n'est pas présent dans l'historique actuel de " + targetBranch + " (comparaison : " + comparison.status + ").");
+  }
+  return { verified: true, repository: repository.fullName, commit: sha.toLowerCase(), branch: targetBranch, checkedAt: new Date().toISOString() };
 }
 
 async function fetchGithubWorkflowStatus({ repositoryUrl, commitSha, token = process.env.GITHUB_TOKEN, fetchImpl = globalThis.fetch }) {
@@ -75,4 +100,4 @@ async function fetchGithubWorkflowStatus({ repositoryUrl, commitSha, token = pro
   return { repository: repository.fullName, commit: sha, checkedAt: new Date().toISOString(), ...summarizeWorkflowRuns(detailed) };
 }
 
-module.exports = { parseGithubRepository, summarizeWorkflowRuns, fetchGithubWorkflowStatus };
+module.exports = { parseGithubRepository, summarizeWorkflowRuns, verifyGithubCommitOnBranch, fetchGithubWorkflowStatus };

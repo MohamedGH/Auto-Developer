@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { parseGithubRepository, summarizeWorkflowRuns, fetchGithubWorkflowStatus } = require("./github-actions");
+const { parseGithubRepository, summarizeWorkflowRuns, verifyGithubCommitOnBranch, fetchGithubWorkflowStatus } = require("./github-actions");
 
 test("parses HTTPS and SSH GitHub remotes", () => {
   assert.deepEqual(parseGithubRepository("https://github.com/acme/demo.git"), { owner: "acme", repo: "demo", fullName: "acme/demo" });
@@ -15,6 +15,9 @@ test("summarizes absent, running, successful, failed and skipped workflows", () 
   assert.equal(summarizeWorkflowRuns([{ status: "completed", conclusion: "success" }]).status, "success");
   assert.equal(summarizeWorkflowRuns([{ status: "completed", conclusion: "failure" }]).status, "failure");
   assert.equal(summarizeWorkflowRuns([{ status: "completed", conclusion: "skipped" }]).status, "skipped");
+  assert.equal(summarizeWorkflowRuns([{ status: "completed", conclusion: "success" }, { status: "completed", conclusion: "skipped" }]).status, "skipped");
+  assert.equal(summarizeWorkflowRuns([{ status: "completed", conclusion: "success" }, { status: "completed", conclusion: "neutral" }]).status, "failure");
+  assert.equal(summarizeWorkflowRuns([{ status: "completed", conclusion: "success" }, { status: "completed", conclusion: "cancelled" }]).status, "failure");
 });
 test("queries workflows for exact pushed commit and includes job steps", async () => {
   const calls = [];
@@ -32,6 +35,31 @@ test("queries workflows for exact pushed commit and includes job steps", async (
   assert.equal(result.runs[0].jobs[0].steps[0].name, "Run tests");
   assert.match(calls[0], /head_sha=abcdef1234567890/);
   assert.match(calls[1], /actions\/runs\/17\/jobs/);
+});
+test("verifies that a pushed commit exists in main history", async () => {
+  const calls = [];
+  const payloads = [{ sha: "a".repeat(40) }, { status: "ahead", commits: [{ sha: "b".repeat(40) }] }];
+  const result = await verifyGithubCommitOnBranch({
+    repositoryUrl: "https://github.com/acme/demo",
+    commitSha: "a".repeat(40),
+    fetchImpl: async url => {
+      calls.push(String(url));
+      const payload = payloads.shift();
+      return { ok: true, status: 200, json: async () => payload };
+    }
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.branch, "main");
+  assert.match(calls[0], /commits\/a{40}$/);
+  assert.match(calls[1], /compare\/a{40}\.\.\.main$/);
+});
+test("rejects commits not contained in the requested branch", async () => {
+  const payloads = [{ sha: "a".repeat(40) }, { status: "diverged", commits: [] }];
+  await assert.rejects(verifyGithubCommitOnBranch({
+    repositoryUrl: "https://github.com/acme/demo",
+    commitSha: "a".repeat(40),
+    fetchImpl: async () => ({ ok: true, status: 200, json: async () => payloads.shift() })
+  }), /not present/);
 });
 test("explains private repository authorization failures", async () => {
   await assert.rejects(fetchGithubWorkflowStatus({
