@@ -59,7 +59,7 @@ test("rejects commits not contained in the requested branch", async () => {
     repositoryUrl: "https://github.com/acme/demo",
     commitSha: "a".repeat(40),
     fetchImpl: async () => ({ ok: true, status: 200, json: async () => payloads.shift() })
-  }), /not present/);
+  }), /historique actuel/);
 });
 test("explains private repository authorization failures", async () => {
   await assert.rejects(fetchGithubWorkflowStatus({
