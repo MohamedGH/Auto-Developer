@@ -24,7 +24,7 @@ test("queries workflows for exact pushed commit and includes job steps", async (
   const fetchImpl = async url => {
     calls.push(String(url));
     if (calls.length === 1) return { ok: true, status: 200, json: async () => ({ workflow_runs: [{
-      id: 17, name: "CI", run_number: 4, status: "completed", conclusion: "success",
+      id: 17, name: "CI", run_number: 4, status: "completed", conclusion: "success", event: "push", head_branch: "main",
       head_sha: "abcdef1234567890", html_url: "https://github.com/acme/demo/actions/runs/17"
     }] }) };
     return { ok: true, status: 200, json: async () => ({ jobs: [{ id: 23, name: "quality", status: "completed", conclusion: "success",
@@ -32,10 +32,30 @@ test("queries workflows for exact pushed commit and includes job steps", async (
   };
   const result = await fetchGithubWorkflowStatus({ repositoryUrl: "https://github.com/acme/demo", commitSha: "abcdef1234567890", token: "test-token", fetchImpl });
   assert.equal(result.status, "success");
+  assert.equal(result.event, "push");
+  assert.equal(result.branch, "main");
   assert.equal(result.runs[0].jobs[0].steps[0].name, "Run tests");
   assert.match(calls[0], /head_sha=abcdef1234567890/);
+  assert.match(calls[0], /event=push&per_page=100/);
   assert.match(calls[1], /actions\/runs\/17\/jobs/);
 });
+test("ignores successful workflow runs from another event or branch", async () => {
+  const fetchImpl = async url => {
+    if (String(url).includes("/actions/runs?")) return {
+      ok: true, status: 200, json: async () => ({ workflow_runs: [
+        { id: 31, status: "completed", conclusion: "success", event: "pull_request", head_branch: "main", head_sha: "abcdef1234567890" },
+        { id: 32, status: "completed", conclusion: "success", event: "push", head_branch: "develop", head_sha: "abcdef1234567890" }
+      ] })
+    };
+    throw new Error("No jobs should be requested for filtered runs.");
+  };
+  const result = await fetchGithubWorkflowStatus({ repositoryUrl: "https://github.com/acme/demo", commitSha: "abcdef1234567890", fetchImpl });
+  assert.equal(result.status, "waiting");
+  assert.equal(result.runs.length, 0);
+  assert.equal(result.event, "push");
+  assert.equal(result.branch, "main");
+});
+
 test("verifies that a pushed commit exists in main history", async () => {
   const calls = [];
   const payloads = [{ sha: "a".repeat(40) }, { status: "ahead", commits: [{ sha: "b".repeat(40) }] }];

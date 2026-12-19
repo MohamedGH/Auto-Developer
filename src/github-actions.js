@@ -63,21 +63,25 @@ async function verifyGithubCommitOnBranch({ repositoryUrl, commitSha, branch = "
   return { verified: true, repository: repository.fullName, commit: sha.toLowerCase(), branch: targetBranch, checkedAt: new Date().toISOString() };
 }
 
-async function fetchGithubWorkflowStatus({ repositoryUrl, commitSha, token = process.env.GITHUB_TOKEN, fetchImpl = globalThis.fetch }) {
+async function fetchGithubWorkflowStatus({ repositoryUrl, commitSha, event = "push", branch = "main", token = process.env.GITHUB_TOKEN, fetchImpl = globalThis.fetch }) {
   if (typeof fetchImpl !== "function") throw new Error("La fonction fetch n'est pas disponible dans cette version de Node.js.");
   const repository = parseGithubRepository(repositoryUrl);
   const sha = String(commitSha || "").trim();
   if (!/^[a-f0-9]{7,40}$/i.test(sha)) throw new Error("Le commit à vérifier est absent ou son SHA est invalide.");
+  const targetEvent = String(event || "").trim();
+  const targetBranch = String(branch || "").trim();
+  if (!/^[a-z_]{1,40}$/i.test(targetEvent)) throw new Error("Le type d’événement GitHub à vérifier est invalide.");
+  if (!/^[A-Za-z0-9._/-]{1,200}$/.test(targetBranch) || targetBranch.includes("..")) throw new Error("La branche GitHub à vérifier est invalide.");
   const base = "https://api.github.com/repos/" + encodeURIComponent(repository.owner) + "/" + encodeURIComponent(repository.repo);
   const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "Auto-Developer" };
   if (token) headers.Authorization = "Bearer " + token;
-  const response = await fetchImpl(base + "/actions/runs?head_sha=" + encodeURIComponent(sha) + "&per_page=20", { headers, signal: AbortSignal.timeout(15000) });
+  const response = await fetchImpl(base + "/actions/runs?head_sha=" + encodeURIComponent(sha) + "&event=" + encodeURIComponent(targetEvent) + "&per_page=100", { headers, signal: AbortSignal.timeout(15000) });
   if (response.status === 404) throw new Error("GitHub ne trouve pas ce dépôt ou ce commit. Vérifiez l'URL du remote, l'accès au dépôt privé et le SHA du commit poussé.");
   if (response.status === 401 || response.status === 403) throw new Error("GitHub refuse l'accès aux workflows (" + response.status + "). Pour un dépôt privé, configurez GITHUB_TOKEN avec les droits Actions: read et Contents: read, puis redémarrez Auto Developer.");
   if (!response.ok) throw new Error("Impossible de lire GitHub Actions : HTTP " + response.status + ".");
   const payload = await response.json();
   const workflows = Array.isArray(payload.workflow_runs) ? payload.workflow_runs : [];
-  const selected = workflows.filter(run => String(run.head_sha || "").toLowerCase() === sha.toLowerCase()).slice(0, 10);
+  const selected = workflows.filter(run => String(run.head_sha || "").toLowerCase() === sha.toLowerCase() && run.event === targetEvent && run.head_branch === targetBranch);
   const detailed = await Promise.all(selected.map(async run => {
     let jobs = [], jobsError = null;
     try {
@@ -97,7 +101,7 @@ async function fetchGithubWorkflowStatus({ repositoryUrl, commitSha, token = pro
       jobs, jobsError
     };
   }));
-  return { repository: repository.fullName, commit: sha, checkedAt: new Date().toISOString(), ...summarizeWorkflowRuns(detailed) };
+  return { repository: repository.fullName, commit: sha, event: targetEvent, branch: targetBranch, checkedAt: new Date().toISOString(), ...summarizeWorkflowRuns(detailed) };
 }
 
 module.exports = { parseGithubRepository, summarizeWorkflowRuns, verifyGithubCommitOnBranch, fetchGithubWorkflowStatus };

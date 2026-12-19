@@ -242,7 +242,7 @@ async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) 
     let stableSuccessCount = 0;
     while (Date.now() - started < 5 * 60 * 1000) {
       await activeRunner.checkpoint();
-      latest = await fetchGithubWorkflowStatus({ repositoryUrl: targetUrl, commitSha: sha });
+      latest = await fetchGithubWorkflowStatus({ repositoryUrl: targetUrl, commitSha: sha, event: "push", branch: "main" });
       if (latest.status === "failure" || latest.status === "skipped") return latest;
       if (latest.status === "success") {
         const signature = latest.runs.map(run => String(run.id) + ":" + String(run.conclusion)).sort().join("|");
@@ -1075,7 +1075,9 @@ app.post("/api/features/workflow-status", async (req, res) => {
   try {
     const status = await fetchGithubWorkflowStatus({
       repositoryUrl: project.remoteUrl || project.repoUrl || project.repository,
-      commitSha: pushedCommit
+      commitSha: pushedCommit,
+      event: "push",
+      branch: project.branch || "main"
     });
     pipeline.workflowStatus = status;
     pipeline.workflowCheckError = null;
