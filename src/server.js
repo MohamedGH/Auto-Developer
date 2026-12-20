@@ -8,7 +8,7 @@ const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, bu
 const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, extractGithubPushReceipt, attachGithubRemote } = require("./features");
 const { collectFeatureRepairBlockers, explainFeatureRepairFailure, summarizeFeatureValidation } = require("./feature-repair-diagnostics");
 const { fetchGithubWorkflowStatus, verifyGithubCommitOnBranch, parseGithubRepository } = require("./github-actions");
-const { recoverFeatureQueue } = require("./feature-resume");
+const { recoverFeatureQueue, getFeatureRepairResumeAction } = require("./feature-resume");
 const { readJsonWithBackup, writeJsonAtomic } = require("./state-store");
 const { acquireProcessLock } = require("./process-lock");
 const { isOperationBusy } = require("./operation-guard");
@@ -93,6 +93,18 @@ function loadState() {
       }
     }
     const featureRepairLoop = loaded.featureProject && loaded.featureProject.pipeline && loaded.featureProject.pipeline.repairLoop;
+    const lastFeatureRepairAttempt = featureRepairLoop && Array.isArray(featureRepairLoop.iterations)
+      ? featureRepairLoop.iterations[featureRepairLoop.iterations.length - 1] : null;
+    const featureRepairResumeAction = featureRepairLoop && featureRepairLoop.status === "running"
+      ? getFeatureRepairResumeAction(lastFeatureRepairAttempt) : null;
+    if (featureRepairLoop && featureRepairLoop.status === "running" && featureRepairResumeAction === "complete") {
+      featureRepairLoop.status = "completed";
+      featureRepairLoop.finishedAt = featureRepairLoop.finishedAt || new Date().toISOString();
+      loaded.featureProject.pipeline.status = "checks_passed";
+      loaded.featureProject.pipeline.testsPassed = true;
+      loaded.featureProject.status = "checks_passed";
+      if (lastFeatureRepairAttempt) lastFeatureRepairAttempt.status = "tests_passed";
+    }
     const featureRepairInterrupted = Boolean(featureRepairLoop && featureRepairLoop.status === "running");
     if (featureRepairInterrupted) {
       const interruptedAt = new Date().toISOString();
@@ -122,9 +134,12 @@ function loadState() {
         interruptedAttempt.events = Array.isArray(interruptedAttempt.events) ? interruptedAttempt.events : [];
         interruptedAttempt.events.push(interruption);
       }
-      loaded.featureProject.pipeline.status = "checks_failed";
-      loaded.featureProject.pipeline.testsPassed = false;
-      loaded.featureProject.status = "checks_failed";
+      const resumeAction = getFeatureRepairResumeAction(interruptedAttempt);
+      if (resumeAction !== "complete") {
+        loaded.featureProject.pipeline.status = "checks_failed";
+        loaded.featureProject.pipeline.testsPassed = false;
+        loaded.featureProject.status = "checks_failed";
+      }
     }
     loaded.completed = loaded.queue.filter(item => item.status === "completed").length;
     loaded.currentIndex = Math.max(0, Math.min(Number(loaded.currentIndex) || 0, loaded.queue.length));
@@ -761,28 +776,45 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
       throw error;
     }
 
-    for (let iteration = 1; iteration <= maxIterations; iteration++) {
-      activeRecord = {
-        iteration,
-        status: "running",
-        stage: "starting",
-        startedAt: new Date().toISOString(),
-        events: []
-      };
+    const resumeAction = repairLoop.resumeAction || "start";
+    const resumeIteration = Number(repairLoop.resumeIteration) || 0;
+    const firstIteration = resumeAction === "next_iteration" ? resumeIteration + 1 : (resumeIteration || 1);
+    if (resumeAction === "complete") {
+      pipeline.testsPassed = true;
+      pipeline.status = "checks_passed";
+    }
+    for (let iteration = firstIteration; iteration <= maxIterations && pipeline.testsPassed !== true; iteration++) {
+      const resumingAttempt = iteration === resumeIteration && resumeAction !== "next_iteration";
+      activeRecord = resumingAttempt
+        ? repairLoop.iterations.find(record => Number(record.iteration) === iteration)
+        : null;
+      if (!activeRecord) {
+        activeRecord = {
+          iteration,
+          status: "running",
+          stage: "starting",
+          startedAt: new Date().toISOString(),
+          events: []
+        };
+        repairLoop.iterations.push(activeRecord);
+        appendFeatureRepairEvent(repairLoop, activeRecord, {
+          code: "REPAIR_ATTEMPT_STARTED",
+          stage: "preparation",
+          status: "started",
+          message: "Préparation de la tentative " + iteration + "/" + maxIterations + ". Les contrôles autorisés et l'intégrité de l'espace de travail sont vérifiés.",
+          action: "Aucune action requise pendant cette étape."
+        });
+      }
+      activeRecord.status = "running";
       repairLoop.currentIteration = iteration;
-      repairLoop.iterations.push(activeRecord);
       state.currentPrompt = "Feature repair " + iteration + "/" + maxIterations;
-      appendFeatureRepairEvent(repairLoop, activeRecord, {
-        code: "REPAIR_ATTEMPT_STARTED",
-        stage: "preparation",
-        status: "started",
-        message: "Préparation de la tentative " + iteration + "/" + maxIterations + ". Les contrôles autorisés et l'intégrité de l'espace de travail sont vérifiés.",
-        action: "Aucune action requise pendant cette étape."
-      });
+      persist();
 
       currentStage = "checkpoint";
       await runner.checkpoint();
 
+      let response = String(activeRecord.response || "");
+      if (!resumingAttempt || !["apply_patch", "validate"].includes(resumeAction)) {
       currentStage = "prompt_preparation";
       const prompt = buildRepairPrompt({
         repository: project.repository,
@@ -828,7 +860,9 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
         action: "La réponse complète reste consultable dans l'historique de la tentative."
       });
       await runner.checkpoint();
+      }
 
+      if (!resumingAttempt || resumeAction !== "validate") {
       currentStage = "patch_validation";
       appendFeatureRepairEvent(repairLoop, activeRecord, {
         code: "REPAIR_PATCH_VALIDATION_STARTED",
@@ -864,6 +898,7 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
         files: applied.patchFiles
       });
       await runner.checkpoint();
+      }
 
       currentStage = "test_validation";
       appendFeatureRepairEvent(repairLoop, activeRecord, {
@@ -1017,15 +1052,28 @@ app.post("/api/features/repair-loop", (req, res) => {
   }
 
   const previous = pipeline.repairLoop || {};
+  const previousAttempt = Array.isArray(previous.iterations) ? previous.iterations[previous.iterations.length - 1] : null;
+  const resumeAction = ["interrupted", "stopped", "error"].includes(previous.status)
+    ? getFeatureRepairResumeAction(previousAttempt) : "start";
+  if (resumeAction === "manual_review") {
+    return res.status(409).json({
+      error: "Reprise bloquée : l'étape interrompue est ambiguë. Aucun patch ni prompt ne sera rejoué. Vérifiez le workspace et l'historique avant de démarrer une nouvelle tentative.",
+      action: "manual_review",
+      stage: previousAttempt && previousAttempt.stage
+    });
+  }
+  const resumeExisting = resumeAction !== "start" && resumeAction !== "complete";
   pipeline.repairLoop = {
     status: "running",
     maxIterations,
-    currentIteration: 0,
-    iterations: [],
-    previousRuns: archiveFeatureRepairRun(previous),
-    diagnostics: [],
+    currentIteration: resumeExisting ? Number(previousAttempt.iteration) || 0 : 0,
+    resumeAction,
+    resumeIteration: resumeExisting ? Number(previousAttempt.iteration) || 0 : 0,
+    iterations: resumeExisting ? previous.iterations : [],
+    previousRuns: resumeExisting ? (previous.previousRuns || []) : archiveFeatureRepairRun(previous),
+    diagnostics: resumeExisting ? (previous.diagnostics || []) : [],
     preflightHistory: previous.preflightHistory || [],
-    startedAt: new Date().toISOString()
+    startedAt: resumeExisting ? (previous.startedAt || new Date().toISOString()) : new Date().toISOString()
   };
   const operationId = startTrackedOperation(
     "Réparation automatique Feature Development",

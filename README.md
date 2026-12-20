@@ -65,6 +65,12 @@ Run tests and fix regressions.
 
 Limits: 200 prompts per queue; 30,000 characters per prompt.
 
+## Reliability and recovery (v1.20)
+
+- Feature Development repair attempts persist their exact stage. A stored ChatGPT response resumes at patch validation; a confirmed applied patch resumes at validation; completed validation is reconciled without repeating the patch.
+- Ambiguous ChatGPT submission or patch-application windows are blocked for manual review instead of replayed.
+- Publication retries reconcile the existing local commit against the target remote branch. If GitHub already contains that exact commit, the operation returns the original receipt; if the commit exists locally but not remotely, the same commit is pushed instead of creating another.
+
 ## Reliability and recovery (v1.19)
 
 - Saved state is checked for structural integrity, not just valid JSON syntax. Invalid queues, prompt entries, settings, or operation records trigger backup recovery.

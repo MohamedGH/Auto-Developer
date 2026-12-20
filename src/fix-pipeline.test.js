@@ -14,7 +14,8 @@ const {
   buildRepairPrompt,
   redactRepairOutput,
   assertRepairPatchScope,
-  runValidationCommands
+  runValidationCommands,
+  commitAndPush
 } = require("./fix-pipeline");
 
 test("extracts a marked unified patch and its file list", () => {
@@ -281,4 +282,44 @@ test("times out an approved validation command instead of waiting indefinitely",
     assert.equal(result.passed, false);
     assert.equal(result.results[0].status, "timeout");
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+
+test("reconciles an already pushed local publication commit without creating or pushing a duplicate", async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "auto-dev-push-recovery-"));
+  const repo = path.join(temp, "repo");
+  const remote = path.join(temp, "remote.git");
+  fs.mkdirSync(repo);
+  try {
+    execFileSync("git", ["init", "--bare", remote], { stdio: "ignore" });
+    execFileSync("git", ["init", "-b", "main", repo], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "config", "user.name", "Test"], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "config", "user.email", "test@example.invalid"], { stdio: "ignore" });
+    fs.mkdirSync(path.join(repo, "src"));
+    fs.writeFileSync(path.join(repo, "src", "value.js"), "const value = 1;\\n", "utf8");
+    execFileSync("git", ["-C", repo, "add", "."], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "commit", "-m", "baseline"], { stdio: "ignore" });
+    const baseCommit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    execFileSync("git", ["-C", repo, "remote", "add", "origin", remote], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "push", "-u", "origin", "main"], { stdio: "ignore" });
+    fs.writeFileSync(path.join(repo, "src", "value.js"), "const value = 2;\\n", "utf8");
+    const files = ["src/value.js"];
+    const fileHashes = hashPatchFiles(repo, files);
+    const input = {
+      workspacePath: repo, branch: "main", baseCommit, changedFiles: files, fileHashes,
+      testsPassed: true, confirmation: "PUSH TO main"
+    };
+    const first = await commitAndPush(input);
+    const headAfterFirstPush = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const second = await commitAndPush(input);
+    const headAfterRetry = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const remoteHead = execFileSync("git", ["--git-dir", remote, "rev-parse", "refs/heads/main"], { encoding: "utf8" }).trim();
+    assert.equal(first.commit, headAfterFirstPush);
+    assert.equal(second.commit, first.commit);
+    assert.equal(second.recovered, true);
+    assert.equal(headAfterRetry, headAfterFirstPush);
+    assert.equal(remoteHead, first.commit);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
 });

@@ -41,3 +41,26 @@ test("marks the current pending feature as safe to submit after an interruption 
   assert.equal(state.queue[1].status, "interrupted");
   assert.equal(getFeatureResumeAction(state.queue[1]), "submit");
 });
+
+
+test("resumes from a stored ChatGPT repair response without sending another prompt", () => {
+  assert.equal(getFeatureRepairResumeAction({ stage: "response_received", response: "diff" }), "apply_patch");
+});
+
+test("resumes validation after a confirmed patch application without applying it again", () => {
+  assert.equal(getFeatureRepairResumeAction({ stage: "patch_application", appliedAt: "now", response: "diff" }), "validate");
+  assert.equal(getFeatureRepairResumeAction({ stage: "test_validation", appliedAt: "now", response: "diff" }), "validate");
+});
+
+test("never repeats a possibly submitted ChatGPT repair request or an ambiguous patch application", () => {
+  assert.equal(getFeatureRepairResumeAction({ stage: "chatgpt_request" }), "manual_review");
+  assert.equal(getFeatureRepairResumeAction({ stage: "patch_validation", response: "diff" }), "manual_review");
+});
+
+test("continues with the next repair iteration after a recorded failed validation", () => {
+  assert.equal(getFeatureRepairResumeAction({ stage: "test_validation", status: "tests_failed", testsPassed: false }), "next_iteration");
+});
+
+test("recognizes a fully validated repair even if shutdown happened before loop finalization", () => {
+  assert.equal(getFeatureRepairResumeAction({ stage: "test_validation", status: "tests_passed", testsPassed: true }), "complete");
+});

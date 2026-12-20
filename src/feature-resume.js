@@ -10,6 +10,19 @@ function getFeatureResumeAction(item) {
   return "manual_review";
 }
 
+function getFeatureRepairResumeAction(record) {
+  if (!record || typeof record !== "object") return "start";
+  if (record.testsPassed === true || record.status === "tests_passed") return "complete";
+  if (record.status === "tests_failed") return "next_iteration";
+  if (record.stage === "patch_application" && record.appliedAt && record.response) return "validate";
+  if (record.stage === "test_validation" && record.appliedAt && record.response) return "validate";
+  if (record.stage === "response_received" && record.response) return "apply_patch";
+  if (["preparation", "prompt_preparation", "starting"].includes(record.stage) && !record.response) return "request_chatgpt";
+  // A request may have reached ChatGPT or a patch may have been partly applied.
+  // Never replay either side effect when its completion cannot be proven.
+  return "manual_review";
+}
+
 function recoverFeatureQueue(state) {
   const featureItems = (state.queue || []).filter(item => ["feature", "feature_plan"].includes(item.kind));
   if (!featureItems.length) return null;
@@ -50,4 +63,4 @@ function recoverFeatureQueue(state) {
   return state.featureRecovery;
 }
 
-module.exports = { getFeatureResumeAction, recoverFeatureQueue };
+module.exports = { getFeatureResumeAction, getFeatureRepairResumeAction, recoverFeatureQueue };

@@ -412,18 +412,54 @@ async function commitAndPush(input) {
   if (input.confirmation !== expectedConfirmation) throw new Error("Confirmation text must exactly match: " + expectedConfirmation);
   if (!input.testsPassed && input.skipChecks !== true) throw new Error("Validation checks have not all passed. Fix failures before publishing.");
   await git(input.workspacePath, ["check-ref-format", "--branch", branch]);
-  const files = input.changedFiles || [];
+  const files = (input.changedFiles || []).slice().sort();
   if (!files.length) throw new Error("No validated changes are available to commit.");
-  await assertChangesMatchPatch(input.workspacePath, files);
   const expectedHashes = input.fileHashes || {};
+  const head = (await git(input.workspacePath, ["rev-parse", "HEAD"])).stdout.trim();
+
+  if (head !== input.baseCommit) {
+    const parent = await git(input.workspacePath, ["rev-parse", "HEAD^"]).then(result => result.stdout.trim()).catch(() => "");
+    const subject = (await git(input.workspacePath, ["log", "-1", "--format=%s"])).stdout.trim();
+    const committedFiles = (await git(input.workspacePath, ["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"])).stdout.split(/\\r?\\n/).filter(Boolean).sort();
+    if (parent !== input.baseCommit || subject !== "fix: apply validated Auto Developer corrections" ||
+        committedFiles.length !== files.length || committedFiles.some((file, index) => file !== files[index])) {
+      throw new Error("Local HEAD differs from the analyzed base and cannot be proven to be this Feature Development publication. No new commit or push was attempted.");
+    }
+    const actualCommittedHashes = hashPatchFiles(input.workspacePath, files);
+    for (const file of files) {
+      if (!expectedHashes[file] || expectedHashes[file] !== actualCommittedHashes[file]) {
+        throw new Error("The existing local publication commit does not match the validated file hashes. Manual review is required.");
+      }
+    }
+    let remoteHead = "";
+    try {
+      await git(input.workspacePath, ["fetch", "--no-tags", "--depth=1", "origin", branch], 120000);
+      remoteHead = (await git(input.workspacePath, ["rev-parse", "FETCH_HEAD"])).stdout.trim();
+    } catch (fetchError) {
+      const refs = await git(input.workspacePath, ["ls-remote", "--heads", "origin", branch], 120000)
+        .catch(() => { throw new Error("Could not reconcile the existing local commit with GitHub. " + fetchError.message); });
+      remoteHead = refs.stdout.trim().split(/\\s+/)[0] || "";
+    }
+    if (remoteHead === head) {
+      return { status: "pushed", branch, commit: head, pushedAt: new Date().toISOString(), files, recovered: true };
+    }
+    if (remoteHead && remoteHead !== input.baseCommit) {
+      throw new Error("GitHub main has moved to another commit. The existing local commit was not pushed again; reconcile the remote branch manually.");
+    }
+    if (!remoteHead && input.allowInitialPush !== true) {
+      throw new Error("The remote branch is absent and initial publication is not authorized. The existing local commit was preserved.");
+    }
+    await git(input.workspacePath, ["push", "origin", "HEAD:refs/heads/" + branch], 180000);
+    return { status: "pushed", branch, commit: head, pushedAt: new Date().toISOString(), files, recovered: true };
+  }
+
+  await assertChangesMatchPatch(input.workspacePath, files);
   const actualHashes = hashPatchFiles(input.workspacePath, files);
   for (const file of files) {
     if (!expectedHashes[file] || expectedHashes[file] !== actualHashes[file]) {
       throw new Error("A patched file changed after validation: " + file + ". Re-apply and re-run checks before publishing.");
     }
   }
-  const head = (await git(input.workspacePath, ["rev-parse", "HEAD"])).stdout.trim();
-  if (head !== input.baseCommit) throw new Error("The local HEAD no longer matches the analyzed base commit.");
 
   let remoteBranchExists = true;
   let remoteHead = "";
