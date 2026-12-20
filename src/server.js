@@ -32,10 +32,6 @@ const instanceLock = acquireProcessLock(path.join(DATA_DIR, "autodeveloper.lock"
 process.once("exit", () => {
   try { instanceLock.release(); } catch {}
 });
-const instanceLock = acquireProcessLock(path.join(DATA_DIR, "autodeveloper.lock"));
-process.once("exit", () => {
-  try { instanceLock.release(); } catch {}
-});
 
 function defaultState() {
   return {
