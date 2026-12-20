@@ -272,3 +272,12 @@ Startup recovery also clears persisted transient GitHub Actions / validation bus
 ## Détection des opérations bloquées
 
 Le watchdog contrôle la progression toutes les 15 secondes. Après 2 minutes sans heartbeat, il enregistre un diagnostic horodaté (étape, durée, gravité et prochain délai). Les délais de récupération suivent une progression exponentielle de 5, 10, 20, 40 puis 60 secondes maximum. Si le processus de travail est encore actif, Auto Developer ne renvoie jamais un prompt ni ne réapplique un patch : il conserve les diagnostics et évite les doublons. Si le processus a disparu et que l'opération est immobile depuis au moins 4 minutes, les verrous obsolètes sont libérés et l'état est marqué comme interrompu pour permettre une reprise sûre. Les diagnostics sont inclus dans l'état et le rapport exportable.
+
+
+## Reprise automatique des validations interrompues (v1.22.0)
+
+Lorsqu'Auto Developer redémarre pendant la validation d'un patch Feature Development déjà appliqué et confirmé, il programme automatiquement la reprise des seules commandes précédemment autorisées. La reprise ne renvoie aucun prompt à ChatGPT et ne réapplique aucun patch. Elle attend un délai progressif (5, 10 puis 20 secondes) et s'arrête après trois exécutions maximum.
+
+Avant chaque exécution, Auto Developer vérifie que le workspace existe toujours, que HEAD correspond au commit de base approuvé, que la liste exacte des fichiers modifiés n'a pas changé, que chaque empreinte SHA-256 correspond au patch appliqué, que `git diff --check` passe et que les identifiants des commandes autorisées sont toujours disponibles. Toute divergence bloque immédiatement la reprise sans exécuter de commande.
+
+Une expiration de commande peut déclencher une nouvelle tentative dans la limite configurée. Un échec fonctionnel ordinaire arrête la reprise et laisse les diagnostics et sorties à examiner. Les tentatives, contrôles d'intégrité, délais et résultats sont persistés dans l'historique et le rapport exportable. Aucun commit ni push n'est effectué automatiquement.

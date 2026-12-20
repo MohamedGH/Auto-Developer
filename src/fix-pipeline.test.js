@@ -15,6 +15,7 @@ const {
   redactRepairOutput,
   assertRepairPatchScope,
   runValidationCommands,
+  verifyValidationWorkspaceIntegrity,
   commitAndPush
 } = require("./fix-pipeline");
 
@@ -107,6 +108,39 @@ test("applies a validated patch to a clean git workspace", async () => {
   }
 });
 
+
+test("verifies the approved workspace baseline before an interrupted validation retry", async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "auto-dev-validation-integrity-"));
+  const repo = path.join(temp, "repo");
+  fs.mkdirSync(path.join(repo, "src"), { recursive: true });
+  try {
+    execFileSync("git", ["init", "-b", "main", repo], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "config", "user.name", "Test"], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "config", "user.email", "test@example.invalid"], { stdio: "ignore" });
+    fs.writeFileSync(path.join(repo, "src", "value.js"), "const value = 1;\\n", "utf8");
+    execFileSync("git", ["-C", repo, "add", "."], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "commit", "-m", "baseline"], { stdio: "ignore" });
+    const baseCommit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    fs.writeFileSync(path.join(repo, "src", "value.js"), "const value = 2;\\n", "utf8");
+    const fileHashes = hashPatchFiles(repo, ["src/value.js"]);
+    const approved = {
+      workspacePath: repo, baseCommit, changedFiles: ["src/value.js"], fileHashes,
+      approvedIds: ["npm:test"], commands: [{ id: "npm:test", label: "npm test" }]
+    };
+    const verified = await verifyValidationWorkspaceIntegrity(approved);
+    assert.equal(verified.ok, true);
+    assert.equal(verified.baseCommit, baseCommit);
+    assert.deepEqual(verified.changedFiles, ["src/value.js"]);
+
+    fs.writeFileSync(path.join(repo, "src", "value.js"), "const value = 3;\\n", "utf8");
+    await assert.rejects(verifyValidationWorkspaceIntegrity(approved), /SHA-256 mismatch/);
+    fs.writeFileSync(path.join(repo, "src", "value.js"), "const value = 2;\\n", "utf8");
+    fs.writeFileSync(path.join(repo, "unapproved.txt"), "external change", "utf8");
+    await assert.rejects(verifyValidationWorkspaceIntegrity(approved), /file set changed/);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
 
 test("builds a bounded repair prompt containing failed test output", () => {
   const prompt = buildRepairPrompt({

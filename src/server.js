@@ -4,7 +4,7 @@ const fs = require("fs");
 const crypto = require("crypto");
 const { AutomationRunner } = require("./automation");
 const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt } = require("./analysis");
-const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
+const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, verifyValidationWorkspaceIntegrity, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
 const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, extractGithubPushReceipt, attachGithubRemote } = require("./features");
 const { collectFeatureRepairBlockers, explainFeatureRepairFailure, summarizeFeatureValidation } = require("./feature-repair-diagnostics");
 const { fetchGithubWorkflowStatus, verifyGithubCommitOnBranch, parseGithubRepository } = require("./github-actions");
@@ -14,6 +14,7 @@ const { acquireProcessLock } = require("./process-lock");
 const { isOperationBusy } = require("./operation-guard");
 const { recoverInterruptedOperationState } = require("./operation-recovery");
 const { diagnoseStalledOperation, getRecoveryBackoff } = require("./operation-watchdog");
+const { createValidationRecoveryState, getValidationRecoveryDelay, canRetryValidationRecovery, isSafelyResumableValidation } = require("./validation-recovery");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -136,6 +137,26 @@ function loadState() {
         interruptedAttempt.events.push(interruption);
       }
       const resumeAction = getFeatureRepairResumeAction(interruptedAttempt);
+      if (resumeAction === "validate" && isSafelyResumableValidation(interruptedAttempt)) {
+        featureRepairLoop.validationRecovery = createValidationRecoveryState(featureRepairLoop.validationRecovery);
+        if (featureRepairLoop.validationRecovery.status === "exhausted") {
+          featureRepairLoop.validationRecovery.diagnostics.push({
+            at: interruptedAt,
+            code: "VALIDATION_RECOVERY_LIMIT_REACHED",
+            severity: "error",
+            message: "La limite de trois reprises automatiques de validation est déjà atteinte.",
+            action: "Vérifiez manuellement l'espace de travail et relancez les validations depuis le tableau de bord."
+          });
+        } else {
+          featureRepairLoop.validationRecovery.diagnostics.push({
+            at: interruptedAt,
+            code: "VALIDATION_INTERRUPTED_RECOVERABLE",
+            severity: "warning",
+            message: "La validation a été interrompue après application confirmée du patch. Une reprise automatique sera tentée après vérification d'intégrité.",
+            action: "Aucun prompt ChatGPT ni patch ne sera rejoué."
+          });
+        }
+      }
       if (resumeAction !== "complete") {
         loaded.featureProject.pipeline.status = "checks_failed";
         loaded.featureProject.pipeline.testsPassed = false;
@@ -2109,6 +2130,199 @@ const server = app.listen(PORT, HOST, () => {
   console.log("1. Open ChatGPT in the dashboard and choose a conversation.");
   console.log("2. Start the prompt queue. Keep this terminal open.");
 });
+let validationRecoveryTimer = null;
+
+function addValidationRecoveryDiagnostic(recovery, code, severity, message, action, details = {}) {
+  recovery.diagnostics = Array.isArray(recovery.diagnostics) ? recovery.diagnostics : [];
+  recovery.diagnostics.push({ at: new Date().toISOString(), code, severity, message, action, ...details });
+  if (recovery.diagnostics.length > 30) recovery.diagnostics.splice(0, recovery.diagnostics.length - 30);
+}
+
+function scheduleInterruptedFeatureValidationRecovery() {
+  if (validationRecoveryTimer) clearTimeout(validationRecoveryTimer);
+  const project = state.featureProject;
+  const pipeline = project && project.pipeline;
+  const repairLoop = pipeline && pipeline.repairLoop;
+  const recovery = repairLoop && repairLoop.validationRecovery;
+  if (!recovery || !["pending", "retry_wait"].includes(recovery.status)) return;
+  if (!canRetryValidationRecovery(recovery)) {
+    recovery.status = "exhausted";
+    recovery.nextAttemptAt = null;
+    addValidationRecoveryDiagnostic(recovery, "VALIDATION_RECOVERY_LIMIT_REACHED", "error",
+      "La limite de trois exécutions de validation a été atteinte.",
+      "Inspectez les diagnostics et lancez une validation manuelle après vérification du workspace.");
+    persist();
+    return;
+  }
+  const dueAt = Date.parse(recovery.nextAttemptAt || "");
+  const delay = Number.isFinite(dueAt) ? Math.max(0, dueAt - Date.now()) : getValidationRecoveryDelay(recovery.attempts);
+  validationRecoveryTimer = setTimeout(() => {
+    validationRecoveryTimer = null;
+    startInterruptedFeatureValidationRecovery();
+  }, delay);
+  if (validationRecoveryTimer.unref) validationRecoveryTimer.unref();
+}
+
+function startInterruptedFeatureValidationRecovery() {
+  const project = state.featureProject;
+  const pipeline = project && project.pipeline;
+  const repairLoop = pipeline && pipeline.repairLoop;
+  const recovery = repairLoop && repairLoop.validationRecovery;
+  const record = repairLoop && Array.isArray(repairLoop.iterations)
+    ? repairLoop.iterations[repairLoop.iterations.length - 1] : null;
+  if (!recovery || !["pending", "retry_wait"].includes(recovery.status)) return;
+  if (!isSafelyResumableValidation(record)) {
+    recovery.status = "blocked";
+    recovery.nextAttemptAt = null;
+    addValidationRecoveryDiagnostic(recovery, "VALIDATION_RECOVERY_STAGE_UNSAFE", "error",
+      "La reprise automatique est refusée : le patch appliqué ou l'étape de validation ne peut pas être confirmé.",
+      "Vérifiez manuellement l'historique ChatGPT et les fichiers avant toute nouvelle action.");
+    persist();
+    return;
+  }
+  if (operationBusy()) {
+    recovery.status = "pending";
+    recovery.nextAttemptAt = new Date(Date.now() + 5000).toISOString();
+    persist();
+    scheduleInterruptedFeatureValidationRecovery();
+    return;
+  }
+
+  const operationId = startTrackedOperation(
+    "Reprise automatique de validation Feature Development",
+    "validation_integrity",
+    "Contrôle de l'intégrité du workspace avant toute relance des commandes autorisées."
+  );
+  state.status = "running";
+  state.startedAt = state.startedAt || new Date().toISOString();
+  state.finishedAt = null;
+  repairLoop.status = "running";
+  recovery.status = "checking_integrity";
+  persist();
+
+  const task = (async () => {
+    try {
+      const integrity = await verifyValidationWorkspaceIntegrity({
+        workspacePath: project.workspacePath,
+        baseCommit: pipeline.baseCommit,
+        changedFiles: pipeline.changedFiles,
+        fileHashes: pipeline.fileHashes,
+        commands: pipeline.availableChecks || [],
+        approvedIds: pipeline.approvedCheckIds || []
+      });
+      addValidationRecoveryDiagnostic(recovery, "VALIDATION_RECOVERY_INTEGRITY_PASSED", "success",
+        "L'intégrité du dépôt est confirmée : HEAD, fichiers modifiés, empreintes SHA-256 et liste des commandes autorisées correspondent à la référence.",
+        "Les commandes de validation précédemment approuvées peuvent être relancées.",
+        { baseCommit: integrity.baseCommit, changedFiles: integrity.changedFiles });
+      recovery.attempts = Math.max(0, Number(recovery.attempts) || 0) + 1;
+      recovery.lastAttemptAt = new Date().toISOString();
+      recovery.status = "running";
+      recovery.nextAttemptAt = null;
+      record.validationRecoveryAttempts = Array.isArray(record.validationRecoveryAttempts) ? record.validationRecoveryAttempts : [];
+      record.validationRecoveryAttempts.push({ attempt: recovery.attempts, startedAt: recovery.lastAttemptAt, integrity });
+      updateTrackedOperation(operationId, "test_validation", "Reprise " + recovery.attempts + "/" + recovery.maxAttempts + " : exécution des commandes déjà autorisées.");
+      log({ type: "feature_validation_recovery_started", repository: project.repository, attempt: recovery.attempts, maxAttempts: recovery.maxAttempts, integrity });
+
+      const result = await runValidationCommands({
+        workspacePath: project.workspacePath,
+        commands: pipeline.availableChecks || [],
+        approvedIds: pipeline.approvedCheckIds || [],
+        onProgress: event => {
+          pipeline.activeCheck = ["passed", "failed", "timeout", "unavailable"].includes(event.status)
+            ? null : { id: event.id, label: event.label, status: event.status, elapsedMs: event.elapsedMs || 0 };
+          updateTrackedOperation(operationId, event.stage, event.message, {
+            currentCommand: event.label || null,
+            elapsedMs: event.elapsedMs || 0
+          });
+        }
+      });
+      pipeline.activeCheck = null;
+      pipeline.checkResults = result.results;
+      pipeline.testsPassed = result.passed;
+      pipeline.testsFinishedAt = result.finishedAt;
+      pipeline.status = result.passed ? "checks_passed" : "checks_failed";
+      project.status = pipeline.status;
+      record.validation = result.results;
+      record.testsPassed = result.passed;
+      record.validatedAt = result.finishedAt;
+      record.finishedAt = result.finishedAt;
+      const timedOut = result.results.some(check => check.status === "timeout");
+      if (result.passed) {
+        record.status = "tests_passed";
+        recovery.status = "completed";
+        recovery.nextAttemptAt = null;
+        repairLoop.status = "completed";
+        repairLoop.summary = "La validation interrompue a été reprise automatiquement et toutes les commandes autorisées ont réussi.";
+        repairLoop.nextAction = "Examinez le diff puis procédez à la publication séparée.";
+        repairLoop.finishedAt = new Date().toISOString();
+        state.status = "completed";
+        state.lastError = null;
+        finishTrackedOperation(operationId, "completed", repairLoop.summary);
+        addValidationRecoveryDiagnostic(recovery, "VALIDATION_RECOVERY_SUCCEEDED", "success", repairLoop.summary,
+          "Aucune autre tentative n'est nécessaire.", { checks: result.results.map(check => ({ id: check.id, status: check.status })) });
+        log({ type: "feature_validation_recovery_completed", repository: project.repository, attempt: recovery.attempts, checks: result.results.map(check => ({ id: check.id, status: check.status })) });
+      } else if (timedOut && canRetryValidationRecovery(recovery)) {
+        record.status = "interrupted";
+        record.testsPassed = false;
+        recovery.status = "retry_wait";
+        const delayMs = getValidationRecoveryDelay(recovery.attempts);
+        recovery.nextAttemptAt = new Date(Date.now() + delayMs).toISOString();
+        repairLoop.status = "interrupted";
+        repairLoop.summary = "Une commande de validation a dépassé son délai. Une nouvelle tentative sûre est programmée après contrôle d'intégrité.";
+        repairLoop.nextAction = "La reprise automatique vérifiera à nouveau le workspace avant la prochaine exécution.";
+        state.status = "error";
+        state.lastError = repairLoop.summary;
+        finishTrackedOperation(operationId, "interrupted", repairLoop.summary);
+        addValidationRecoveryDiagnostic(recovery, "VALIDATION_RECOVERY_RETRY_SCHEDULED", "warning",
+          "Une validation a expiré. Nouvelle tentative programmée dans " + Math.round(delayMs / 1000) + " secondes.",
+          "Le workspace et les empreintes seront revérifiés avant la relance.",
+          { attempt: recovery.attempts, maxAttempts: recovery.maxAttempts, nextAttemptAt: recovery.nextAttemptAt });
+        log({ type: "feature_validation_recovery_retry_scheduled", repository: project.repository, attempt: recovery.attempts, maxAttempts: recovery.maxAttempts, delayMs });
+      } else {
+        record.status = "tests_failed";
+        record.testsPassed = false;
+        recovery.status = timedOut ? "exhausted" : "failed";
+        recovery.nextAttemptAt = null;
+        repairLoop.status = "error";
+        repairLoop.summary = timedOut
+          ? "La limite de reprises automatiques est atteinte et une commande de validation expire toujours."
+          : "La validation reprise a terminé avec des échecs fonctionnels. Aucune répétition automatique supplémentaire ne sera lancée.";
+        repairLoop.nextAction = summarizeFeatureValidation(result.results)?.action ||
+          "Consultez les sorties des commandes en échec et corrigez le problème avant une nouvelle validation manuelle.";
+        repairLoop.finishedAt = new Date().toISOString();
+        state.status = "error";
+        state.lastError = repairLoop.summary;
+        finishTrackedOperation(operationId, "failed", repairLoop.summary);
+        addValidationRecoveryDiagnostic(recovery, timedOut ? "VALIDATION_RECOVERY_LIMIT_REACHED" : "VALIDATION_RECOVERY_CHECKS_FAILED", "error",
+          repairLoop.summary, repairLoop.nextAction,
+          { attempt: recovery.attempts, maxAttempts: recovery.maxAttempts, checks: result.results.map(check => ({ id: check.id, status: check.status })) });
+        log({ type: "feature_validation_recovery_failed", repository: project.repository, attempt: recovery.attempts, timedOut, checks: result.results.map(check => ({ id: check.id, status: check.status })) });
+      }
+      persist();
+      if (recovery.status === "retry_wait") scheduleInterruptedFeatureValidationRecovery();
+    } catch (error) {
+      pipeline.activeCheck = null;
+      recovery.status = "blocked";
+      recovery.nextAttemptAt = null;
+      repairLoop.status = "error";
+      repairLoop.failureCode = "VALIDATION_RECOVERY_INTEGRITY_FAILED";
+      repairLoop.summary = "La reprise automatique a été bloquée : " + error.message;
+      repairLoop.nextAction = "Aucune commande n'a été relancée. Examinez les changements locaux, puis réappliquez les patches et relancez les validations manuellement.";
+      repairLoop.finishedAt = new Date().toISOString();
+      state.status = "error";
+      state.lastError = repairLoop.summary;
+      finishTrackedOperation(operationId, "failed", repairLoop.summary);
+      addValidationRecoveryDiagnostic(recovery, "VALIDATION_RECOVERY_INTEGRITY_FAILED", "error",
+        repairLoop.summary, repairLoop.nextAction);
+      persist();
+      log({ type: "feature_validation_recovery_blocked", repository: project.repository, message: error.message, action: repairLoop.nextAction });
+    }
+  })();
+  trackBackgroundTask(task, operationId, "Feature validation recovery");
+}
+
+setTimeout(scheduleInterruptedFeatureValidationRecovery, 1000);
+
 
 let shutdownPromise = null;
 let fatalErrorHandled = false;

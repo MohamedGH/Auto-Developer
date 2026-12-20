@@ -270,6 +270,42 @@ function parseChangedStatusFiles(output) {
     .sort();
 }
 
+async function verifyValidationWorkspaceIntegrity(input) {
+  const root = input.workspacePath;
+  if (!root || !fs.existsSync(root)) throw new Error("Validation recovery blocked: the project workspace is missing.");
+  const baseCommit = String(input.baseCommit || "");
+  if (!baseCommit) throw new Error("Validation recovery blocked: the approved base commit is missing.");
+  const expectedFiles = Array.from(new Set(input.changedFiles || [])).sort();
+  if (!expectedFiles.length) throw new Error("Validation recovery blocked: the approved patch file list is empty.");
+  const expectedHashes = input.fileHashes || {};
+  for (const file of expectedFiles) {
+    resolveRepoPath(root, file);
+    if (!expectedHashes[file]) throw new Error("Validation recovery blocked: missing approved SHA-256 for " + file + ".");
+  }
+
+  const head = (await git(root, ["rev-parse", "HEAD"])).stdout.trim();
+  if (head !== baseCommit) throw new Error("Validation recovery blocked: workspace HEAD changed from the approved base commit.");
+  const statusFiles = parseChangedStatusFiles((await git(root, ["status", "--porcelain", "--untracked-files=all"])).stdout);
+  if (statusFiles.length !== expectedFiles.length || statusFiles.some((file, index) => file !== expectedFiles[index])) {
+    throw new Error("Validation recovery blocked: the workspace file set changed. Expected [" + expectedFiles.join(", ") + "], found [" + statusFiles.join(", ") + "].");
+  }
+
+  const actualHashes = hashPatchFiles(root, expectedFiles);
+  for (const file of expectedFiles) {
+    if (actualHashes[file] !== expectedHashes[file]) {
+      throw new Error("Validation recovery blocked: SHA-256 mismatch for " + file + ". No command was rerun.");
+    }
+  }
+  await git(root, ["diff", "--check"]);
+  const approvedIds = Array.isArray(input.approvedIds) ? input.approvedIds : [];
+  const availableIds = new Set((input.commands || []).map(command => command && command.id).filter(Boolean));
+  if (!approvedIds.length || new Set(approvedIds).size !== approvedIds.length ||
+      approvedIds.some(id => !availableIds.has(id))) {
+    throw new Error("Validation recovery blocked: the previously approved validation command list is missing, duplicated or no longer available.");
+  }
+  return { ok: true, baseCommit: head, changedFiles: expectedFiles, verifiedAt: new Date().toISOString() };
+}
+
 function redactRepairOutput(value) {
   return String(value || "")
     .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[REDACTED PRIVATE KEY]")
@@ -492,4 +528,4 @@ async function commitAndPush(input) {
   return { status: "pushed", branch, commit, pushedAt: new Date().toISOString(), files: staged };
 }
 
-module.exports = { safeRepoPath, extractUnifiedPatch, resolveRepoPath, hashPatchFiles, applyUnifiedPatches, detectValidationCommands, runValidationCommands, redactRepairOutput, assertRepairPatchScope, buildRepairPrompt, applyRepairPatch, parseChangedStatusFiles, assertChangesMatchPatch, commitAndPush, assertClean };
+module.exports = { safeRepoPath, extractUnifiedPatch, resolveRepoPath, hashPatchFiles, applyUnifiedPatches, detectValidationCommands, runValidationCommands, verifyValidationWorkspaceIntegrity, redactRepairOutput, assertRepairPatchScope, buildRepairPrompt, applyRepairPatch, parseChangedStatusFiles, assertChangesMatchPatch, commitAndPush, assertClean };
