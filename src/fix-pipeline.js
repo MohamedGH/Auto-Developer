@@ -421,7 +421,7 @@ async function commitAndPush(input) {
     const commitObject = (await git(input.workspacePath, ["cat-file", "-p", "HEAD"])).stdout;
     const parent = (commitObject.match(/^parent ([a-f0-9]{40})$/m) || [])[1] || "";
     const subject = (await git(input.workspacePath, ["log", "-1", "--format=%s"])).stdout.trim();
-    const committedFiles = (await git(input.workspacePath, ["diff-tree", "--no-commit-id", "--name-only", "-r", input.baseCommit, head])).stdout.split(/\\r?\\n/).filter(Boolean).sort();
+    const committedFiles = (await git(input.workspacePath, ["diff-tree", "--no-commit-id", "--name-only", "-r", input.baseCommit, head])).stdout.split(/\r?\n/).filter(Boolean).sort();
     if (parent !== input.baseCommit || subject !== "fix: apply validated Auto Developer corrections" ||
         committedFiles.length !== files.length || committedFiles.some((file, index) => file !== files[index])) {
       throw new Error("Local HEAD differs from the analyzed base and cannot be proven to be this Feature Development publication. No new commit or push was attempted.");
@@ -439,7 +439,7 @@ async function commitAndPush(input) {
     } catch (fetchError) {
       const refs = await git(input.workspacePath, ["ls-remote", "--heads", "origin", branch], 120000)
         .catch(() => { throw new Error("Could not reconcile the existing local commit with GitHub. " + fetchError.message); });
-      remoteHead = refs.stdout.trim().split(/\\s+/)[0] || "";
+      remoteHead = refs.stdout.trim().split(/\s+/)[0] || "";
     }
     if (remoteHead === head) {
       return { status: "pushed", branch, commit: head, pushedAt: new Date().toISOString(), files, recovered: true };
