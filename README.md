@@ -65,6 +65,11 @@ Run tests and fix regressions.
 
 Limits: 200 prompts per queue; 30,000 characters per prompt.
 
+## Reliability and recovery (v1.19)
+
+- Saved state is checked for structural integrity, not just valid JSON syntax. Invalid queues, prompt entries, settings, or operation records trigger backup recovery.
+- If the primary state and backup cannot be safely loaded, startup stops with an explicit error instead of silently starting with an empty queue. Preserve the state files for manual recovery.
+
 ## Reliability and recovery
 
 - The queue and settings are stored in \`data/state.json\`.

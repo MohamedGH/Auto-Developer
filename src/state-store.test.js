@@ -64,3 +64,43 @@ test("recovers from a backup when the primary state file is missing", () => {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("rejects structurally invalid JSON state instead of accepting it as a valid save", () => {
+  const directory = temporaryStateDir();
+  const file = path.join(directory, "state.json");
+  try {
+    fs.writeFileSync(file, JSON.stringify({ queue: { lost: "prompts" }, settings: {} }), "utf8");
+    assert.throws(() => readJsonWithBackup(file), error => error.code === "STATE_RECOVERY_FAILED" && /queue must be an array/.test(error.message));
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("restores the previous valid backup when the primary JSON has an invalid state shape", () => {
+  const directory = temporaryStateDir();
+  const file = path.join(directory, "state.json");
+  try {
+    writeJsonAtomic(file, { revision: 1, queue: [{ id: "kept", status: "pending" }] });
+    writeJsonAtomic(file, { revision: 2, queue: [{ id: "latest", status: "pending" }] });
+    fs.writeFileSync(file, JSON.stringify({ revision: 3, queue: "not-an-array" }), "utf8");
+    const result = readJsonWithBackup(file);
+    assert.equal(result.source, "backup");
+    assert.equal(result.recovered, true);
+    assert.deepEqual(result.value, { revision: 1, queue: [{ id: "kept", status: "pending" }] });
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("rejects invalid prompt entries and invalid settings objects", () => {
+  const directory = temporaryStateDir();
+  const file = path.join(directory, "state.json");
+  try {
+    fs.writeFileSync(file, JSON.stringify({ queue: [null] }), "utf8");
+    assert.throws(() => readJsonWithBackup(file), error => error.code === "STATE_RECOVERY_FAILED");
+    fs.writeFileSync(file, JSON.stringify({ settings: [] }), "utf8");
+    assert.throws(() => readJsonWithBackup(file), error => error.code === "STATE_RECOVERY_FAILED");
+  } finally {
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

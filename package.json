@@ -1,8 +1,8 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.18.0",
+  "version": "1.19.0",
   "private": true,
-  "description": "Single-instance, transaction-safe ChatGPT-assisted repository automation with operation locking and crash recovery",
+  "description": "Crash-safe ChatGPT-assisted repository automation with strict state validation and recovery",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"

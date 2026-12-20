@@ -9,6 +9,18 @@ function parseStateFile(filePath) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("State file must contain a JSON object.");
   }
+  if (value.queue !== undefined && (!Array.isArray(value.queue) || value.queue.some(item => !item || typeof item !== "object" || Array.isArray(item)))) {
+    throw new Error("State queue must be an array of prompt objects.");
+  }
+  if (value.settings !== undefined && (!value.settings || typeof value.settings !== "object" || Array.isArray(value.settings))) {
+    throw new Error("State settings must be a JSON object.");
+  }
+  if (value.currentIndex !== undefined && (!Number.isInteger(value.currentIndex) || value.currentIndex < 0)) {
+    throw new Error("State currentIndex must be a non-negative integer.");
+  }
+  if (value.activeOperation !== undefined && value.activeOperation !== null && (typeof value.activeOperation !== "object" || Array.isArray(value.activeOperation))) {
+    throw new Error("State activeOperation must be an object or null.");
+  }
   return value;
 }
 

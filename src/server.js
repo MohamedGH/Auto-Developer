@@ -164,8 +164,10 @@ function loadState() {
     }
     return loaded;
   } catch (error) {
-    if (error && error.code === "STATE_RECOVERY_FAILED") throw error;
-    return defaultState();
+    const fatal = new Error("Auto Developer cannot safely load its saved state. No empty state was created; preserve data/state.json and data/state.json.bak for recovery. Details: " + error.message);
+    fatal.code = error.code || "STATE_LOAD_FAILED";
+    fatal.cause = error;
+    throw fatal;
   }
 }
 
