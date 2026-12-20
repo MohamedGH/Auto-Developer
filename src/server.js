@@ -10,6 +10,9 @@ const { collectFeatureRepairBlockers, explainFeatureRepairFailure, summarizeFeat
 const { fetchGithubWorkflowStatus, verifyGithubCommitOnBranch, parseGithubRepository } = require("./github-actions");
 const { recoverFeatureQueue } = require("./feature-resume");
 const { readJsonWithBackup, writeJsonAtomic } = require("./state-store");
+const { acquireProcessLock } = require("./process-lock");
+const { isOperationBusy } = require("./operation-guard");
+const { recoverInterruptedOperationState } = require("./operation-recovery");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -25,6 +28,14 @@ const DEFAULT_SETTINGS = {
 };
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
+const instanceLock = acquireProcessLock(path.join(DATA_DIR, "autodeveloper.lock"));
+process.once("exit", () => {
+  try { instanceLock.release(); } catch {}
+});
+const instanceLock = acquireProcessLock(path.join(DATA_DIR, "autodeveloper.lock"));
+process.once("exit", () => {
+  try { instanceLock.release(); } catch {}
+});
 
 function defaultState() {
   return {
@@ -70,6 +81,10 @@ function loadState() {
         message: "Auto Developer a redémarré pendant cette opération. Vérifiez le résultat avant toute reprise.",
         finishedAt: new Date().toISOString()
       };
+    }
+    const operationRecovery = recoverInterruptedOperationState(loaded);
+    if (operationRecovery.length) {
+      loaded.recoveryNotices = [...(loaded.recoveryNotices || []), ...operationRecovery].slice(-20);
     }
     const repairLoop = loaded.analysis && loaded.analysis.patchPipeline && loaded.analysis.patchPipeline.repairLoop;
     if (repairLoop && repairLoop.status === "running") {
@@ -174,6 +189,10 @@ function log(event) {
   const entry = { at: new Date().toISOString(), ...event };
   fs.appendFileSync(HISTORY_FILE, JSON.stringify(entry) + "\n", "utf8");
   return entry;
+}
+
+function operationBusy() {
+  return isOperationBusy(state, runnerPromise);
 }
 
 function startTrackedOperation(label, stage, message) {
@@ -357,7 +376,7 @@ app.get("/api/state", (_req, res) => res.json(publicState()));
 
 
 app.post("/api/features/prepare", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the current automation before preparing a feature project." });
   }
   const input = req.body || {};
@@ -438,7 +457,7 @@ app.post("/api/features/prepare", async (req, res) => {
 });
 
 app.post("/api/features/queue", (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the current automation before building the implementation queue." });
   }
   const project = state.featureProject;
@@ -478,7 +497,7 @@ app.post("/api/features/queue", (req, res) => {
 });
 
 app.post("/api/features/apply", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the prompt runner before applying feature patches." });
   }
   const project = state.featureProject;
@@ -489,6 +508,7 @@ app.post("/api/features/apply", async (req, res) => {
     item.patchStatus === "ready" && typeof item.patch === "string"
   );
   if (!patchItems.length) return res.status(400).json({ error: "Select at least one completed feature task with a valid unified patch." });
+  const operationId = startTrackedOperation("Application des patches Feature Development", "patch_application", "Vérification et application transactionnelle des patches sélectionnés.");
   try {
     const applied = await applyUnifiedPatches({
       workspacePath: project.workspacePath, patchItems, dataDir: DATA_DIR, baseCommit: project.baseCommit
@@ -511,15 +531,17 @@ app.post("/api/features/apply", async (req, res) => {
     project.status = "patch_applied";
     persist();
     log({ type: "feature_patches_applied", repository: project.repository, features: patchItems.map(item => item.featureId), files: applied.changedFiles });
+    finishTrackedOperation(operationId, "completed", "Les patches Feature Development ont été appliqués.");
     res.json(publicState());
   } catch (error) {
+    finishTrackedOperation(operationId, "failed", error.message);
     log({ type: "feature_patch_apply_error", message: error.message });
     res.status(400).json({ error: error.message });
   }
 });
 
 app.post("/api/features/checks", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the prompt runner before running project checks." });
   }
   const project = state.featureProject;
@@ -593,17 +615,23 @@ app.post("/api/features/checks", async (req, res) => {
 });
 
 app.post("/api/features/connect-remote", async (req, res) => {
+  if (operationBusy()) return res.status(409).json({ error: "Une autre opération est en cours. Réessayez après sa fin." });
   const project = state.featureProject;
   if (!project || project.mode !== "local_new" || !project.workspacePath) {
     return res.status(409).json({ error: "Only a locally created project can receive a new GitHub remote here." });
   }
+  const operationId = startTrackedOperation("Connexion du dépôt GitHub", "remote_configuration", "Vérification et configuration du dépôt distant.");
   try {
     const result = await attachGithubRemote({ workspacePath: project.workspacePath, repoUrl: req.body && req.body.repoUrl });
     project.remoteUrl = result.repoUrl;
     persist();
     log({ type: "feature_github_remote_attached", repository: result.repoUrl });
+    finishTrackedOperation(operationId, "completed", "Dépôt GitHub distant configuré.");
     res.json(publicState());
-  } catch (error) { res.status(400).json({ error: error.message }); }
+  } catch (error) {
+    finishTrackedOperation(operationId, "failed", error.message);
+    res.status(400).json({ error: error.message });
+  }
 });
 
 
@@ -1027,8 +1055,7 @@ app.post("/api/features/repair-loop", (req, res) => {
 });
 
 app.post("/api/features/resume", (_req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise ||
-      (state.activeOperation && state.activeOperation.status === "running")) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Une opération est déjà en cours." });
   }
   const project = state.featureProject;
@@ -1074,7 +1101,7 @@ app.post("/api/features/resume", (_req, res) => {
 });
 
 app.post("/api/features/push", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise || (state.activeOperation && state.activeOperation.status === "running")) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the prompt runner before publishing feature changes." });
   }
   const project = state.featureProject;
@@ -1085,6 +1112,7 @@ app.post("/api/features/push", async (req, res) => {
   if (project.mode === "local_new" && !project.remoteUrl) {
     return res.status(409).json({ error: "Attach an empty GitHub repository as origin before publishing this new local project." });
   }
+  const operationId = startTrackedOperation("Publication Feature Development", "git_push", "Vérification du dépôt et publication sur main.");
   try {
     const result = await commitAndPush({
       workspacePath: project.workspacePath, branch: project.branch,
@@ -1099,8 +1127,10 @@ app.post("/api/features/push", async (req, res) => {
     project.status = "pushed";
     persist();
     log({ type: "feature_changes_pushed", repository: project.repository, branch: result.branch, commit: result.commit, files: result.files });
+    finishTrackedOperation(operationId, "completed", "Commit poussé sur main. La vérification GitHub Actions peut démarrer.");
     res.json(publicState());
   } catch (error) {
+    finishTrackedOperation(operationId, "failed", error.message);
     pipeline.pushError = error.message;
     persist();
     log({ type: "feature_push_error", message: error.message });
@@ -1118,7 +1148,9 @@ app.post("/api/features/workflow-status", async (req, res) => {
   if (!project || !pipeline || pipeline.status !== "pushed" || !pushedCommit) {
     return res.status(409).json({ error: "Aucun commit Feature Development poussé à vérifier. Publiez d'abord les changements validés." });
   }
+  if (operationBusy()) return res.status(409).json({ error: "Une autre opération est en cours. Réessayez après sa fin." });
   if (pipeline.workflowCheckBusy) return res.status(409).json({ error: "Une vérification GitHub Actions est déjà en cours pour ce commit." });
+  const operationId = startTrackedOperation("Vérification GitHub Actions", "github_actions_check", "Lecture des workflows associés au commit poussé.");
   pipeline.workflowCheckBusy = true;
   pipeline.workflowCheckStartedAt = new Date().toISOString();
   persist();
@@ -1132,6 +1164,7 @@ app.post("/api/features/workflow-status", async (req, res) => {
     pipeline.workflowStatus = status;
     pipeline.workflowCheckError = null;
     pipeline.workflowCheckBusy = false;
+    finishTrackedOperation(operationId, "completed", "État GitHub Actions actualisé.");
     persist();
     log({
       type: "feature_github_workflow_checked",
@@ -1145,6 +1178,7 @@ app.post("/api/features/workflow-status", async (req, res) => {
   } catch (error) {
     pipeline.workflowCheckError = error.message;
     pipeline.workflowCheckBusy = false;
+    finishTrackedOperation(operationId, "failed", error.message);
     persist();
     log({
       type: "feature_github_workflow_check_error",
@@ -1158,11 +1192,12 @@ app.post("/api/features/workflow-status", async (req, res) => {
 });
 
 app.post("/api/analysis/prepare", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the current automation before preparing a new repository analysis." });
   }
   const input = req.body || {};
   const categories = Array.isArray(input.categories) ? input.categories : CATEGORIES;
+  const operationId = startTrackedOperation("Analyse du dépôt", "repository_scan", "Clonage, inspection des fichiers et préparation du contexte d'analyse.");
   state.analysis = {
     status: "scanning",
     repoUrl: String(input.repoUrl || ""),
@@ -1210,8 +1245,10 @@ app.post("/api/analysis/prepare", async (req, res) => {
       fileCount: result.summary.fileCount,
       heuristicCount: result.indicators.length
     });
+    finishTrackedOperation(operationId, "completed", "Analyse du dépôt terminée.");
     res.json(publicState());
   } catch (error) {
+    finishTrackedOperation(operationId, "failed", error.message);
     state.analysis = {
       ...(state.analysis || {}),
       status: "error",
@@ -1225,7 +1262,7 @@ app.post("/api/analysis/prepare", async (req, res) => {
 });
 
 app.post("/api/analysis/queue", (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the current automation before replacing the queue." });
   }
   if (!state.analysis || state.analysis.status !== "prepared" || !state.analysis.promptPath) {
@@ -1263,7 +1300,7 @@ app.post("/api/analysis/queue", (req, res) => {
 });
 
 app.post("/api/analysis/fixes", (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the current automation before building a correction queue." });
   }
   if (!state.analysis || !Array.isArray(state.analysis.findings) || !state.analysis.workspacePath) {
@@ -1317,7 +1354,7 @@ app.post("/api/analysis/fixes", (req, res) => {
 
 
 app.post("/api/fixes/apply", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the prompt runner before applying code patches." });
   }
   if (!state.analysis || !state.analysis.workspacePath || !state.analysis.baseCommit) {
@@ -1335,6 +1372,7 @@ app.post("/api/fixes/apply", async (req, res) => {
     return res.status(400).json({ error: "Select at least one completed correction with a valid unified patch." });
   }
 
+  const operationId = startTrackedOperation("Application des corrections", "patch_application", "Vérification et application transactionnelle des patches sélectionnés.");
   try {
     const applied = await applyUnifiedPatches({
       workspacePath: state.analysis.workspacePath,
@@ -1364,15 +1402,17 @@ app.post("/api/fixes/apply", async (req, res) => {
       findingIds: patchItems.map(item => item.findingId),
       files: applied.changedFiles
     });
+    finishTrackedOperation(operationId, "completed", "Les patches de correction ont été appliqués.");
     res.json(publicState());
   } catch (error) {
+    finishTrackedOperation(operationId, "failed", error.message);
     log({ type: "fix_patch_apply_error", message: error.message });
     res.status(400).json({ error: error.message });
   }
 });
 
 app.post("/api/fixes/checks", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the prompt runner before running project checks." });
   }
   const pipeline = state.analysis && state.analysis.patchPipeline;
@@ -1400,11 +1440,16 @@ app.post("/api/fixes/checks", async (req, res) => {
     return res.status(400).json({ error: "No supported automated test command was detected. Explicitly acknowledge this before publishing without automated checks." });
   }
   const approvedIds = commands.filter(command => !command.unavailable).map(command => command.id);
+  const operationId = startTrackedOperation("Validation des corrections", "validation_start", "Exécution des commandes de validation autorisées.");
   try {
     const result = await runValidationCommands({
       workspacePath: state.analysis.workspacePath,
       commands,
-      approvedIds
+      approvedIds,
+      onProgress: event => updateTrackedOperation(operationId, event.stage, event.message, {
+        currentCommand: event.label || null,
+        elapsedMs: event.elapsedMs || 0
+      })
     });
     pipeline.approvedCheckIds = approvedIds;
     pipeline.availableChecks = commands;
@@ -1419,8 +1464,11 @@ app.post("/api/fixes/checks", async (req, res) => {
       passed: result.passed,
       checks: result.results.map(item => ({ id: item.id, status: item.status }))
     });
+    finishTrackedOperation(operationId, result.passed ? "completed" : "failed",
+      result.passed ? "Toutes les vérifications autorisées sont réussies." : "Certaines vérifications ont échoué.");
     res.json(publicState());
   } catch (error) {
+    finishTrackedOperation(operationId, "failed", error.message);
     pipeline.status = "checks_failed";
     pipeline.testsPassed = false;
     pipeline.checkError = error.message;
@@ -1561,7 +1609,7 @@ async function executeAutomaticRepairLoop(maxIterations) {
 }
 
 app.post("/api/fixes/repair-loop", (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the current automation before starting automatic repair." });
   }
   const pipeline = state.analysis && state.analysis.patchPipeline;
@@ -1600,7 +1648,7 @@ app.post("/api/fixes/repair-loop", (req, res) => {
 });
 
 app.post("/api/fixes/push", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || runnerPromise) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the prompt runner before publishing changes." });
   }
   const pipeline = state.analysis && state.analysis.patchPipeline;
@@ -1608,6 +1656,7 @@ app.post("/api/fixes/push", async (req, res) => {
     return res.status(409).json({ error: "All selected project checks must pass before publishing." });
   }
 
+  const operationId = startTrackedOperation("Publication des corrections", "git_push", "Vérification de la branche distante et publication des corrections.");
   try {
     const result = await commitAndPush({
       workspacePath: state.analysis.workspacePath,
@@ -1630,8 +1679,10 @@ app.post("/api/fixes/push", async (req, res) => {
       commit: result.commit,
       files: result.files
     });
+    finishTrackedOperation(operationId, "completed", "Les corrections validées ont été poussées.");
     res.json(publicState());
   } catch (error) {
+    finishTrackedOperation(operationId, "failed", error.message);
     pipeline.pushError = error.message;
     persist();
     log({ type: "fix_push_error", message: error.message });
@@ -1653,7 +1704,7 @@ app.post("/api/queue", (req, res) => {
   if (!Array.isArray(prompts) || prompts.length === 0 || prompts.length > 200) {
     return res.status(400).json({ error: "Provide between 1 and 200 prompts." });
   }
-  if (["running", "paused", "stopping"].includes(state.status)) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the current run before replacing the queue." });
   }
 
@@ -1690,7 +1741,7 @@ app.post("/api/queue", (req, res) => {
 });
 
 app.post("/api/settings", (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Pause or stop before changing settings." });
   }
   const settings = req.body || {};
@@ -1706,7 +1757,7 @@ app.post("/api/settings", (req, res) => {
 });
 
 app.post("/api/browser/extension/connect", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) return res.status(409).json({ error: "Stop the active queue before changing browser connections." });
+  if (operationBusy()) return res.status(409).json({ error: "Une autre opération est en cours. Terminez-la avant de changer la connexion navigateur." });
   if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
   if (runner && (runner.context || runner.browser)) return res.status(409).json({ error: "Disconnect the current browser session before connecting another profile." });
 
@@ -1734,7 +1785,7 @@ app.post("/api/browser/extension/connect", async (req, res) => {
 });
 
 app.post("/api/browser/extension/select", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) return res.status(409).json({ error: "Stop the active queue before changing browser connections." });
+  if (operationBusy()) return res.status(409).json({ error: "Une autre opération est en cours. Terminez-la avant de changer la connexion navigateur." });
   if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
   if (!runner || state.browserMode !== "extension" || state.browserStatus !== "selecting") {
     return res.status(409).json({ error: "Connect through the Playwright Extension and share tabs first." });
@@ -1768,24 +1819,28 @@ app.post("/api/browser/extension/select", async (req, res) => {
 });
 
 app.post("/api/browser/tabs", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the active queue before changing browser connections." });
   }
   if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
 
   const discoveryRunner = new AutomationRunner({ state, persist, log, onFeaturePushed: verifyFeatureGithubPush });
+  const discovery = discoveryRunner.listBrowserTabs(req.body && req.body.endpoint);
+  runnerPromise = discovery;
   try {
-    const tabs = await discoveryRunner.listBrowserTabs(req.body && req.body.endpoint);
+    const tabs = await discovery;
     log({ type: "browser_tabs_discovered", count: tabs.length });
     res.json({ tabs });
   } catch (error) {
     log({ type: "browser_tabs_error", message: error.message });
     res.status(400).json({ error: error.message });
+  } finally {
+    if (runnerPromise === discovery) runnerPromise = null;
   }
 });
 
 app.post("/api/browser/attach", async (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the active queue before changing browser connections." });
   }
   if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
@@ -1836,7 +1891,7 @@ app.post("/api/browser/attach", async (req, res) => {
 });
 
 app.post("/api/browser/open", async (_req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the active queue before opening another browser session." });
   }
   if (runnerPromise) return res.status(409).json({ error: "The browser is already being opened." });
@@ -1868,19 +1923,28 @@ app.post("/api/browser/open", async (_req, res) => {
 });
 
 app.post("/api/browser/close", async (_req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) {
-    return res.status(409).json({ error: "Stop the automation before closing ChatGPT." });
+  if (operationBusy()) return res.status(409).json({ error: "Une autre opération est en cours. Arrêtez-la avant de fermer ChatGPT." });
+  const closing = runner ? runner.closeBrowser() : Promise.resolve();
+  runnerPromise = closing;
+  try {
+    await closing;
+    state.browserStatus = "closed";
+    state.browserMode = null;
+    persist();
+    log({ type: "browser_closed" });
+    res.json(publicState());
+  } catch (error) {
+    state.browserStatus = "error";
+    state.lastError = error.message;
+    persist();
+    res.status(500).json({ error: error.message });
+  } finally {
+    if (runnerPromise === closing) runnerPromise = null;
   }
-  if (runner) await runner.closeBrowser();
-  state.browserStatus = "closed";
-  state.browserMode = null;
-  persist();
-  log({ type: "browser_closed" });
-  res.json(publicState());
 });
 
 app.post("/api/start", (_req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status) || (state.activeOperation && state.activeOperation.status === "running")) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "A run is already active." });
   }
   if (state.queue.some(item => ["feature", "feature_plan"].includes(item.kind) && item.status === "interrupted")) {
@@ -1942,7 +2006,7 @@ app.post("/api/stop", (_req, res) => {
 });
 
 app.post("/api/retry", (req, res) => {
-  if (["running", "paused", "stopping"].includes(state.status)) {
+  if (operationBusy()) {
     return res.status(409).json({ error: "Stop the run before retrying." });
   }
   const requestedId = req.body && req.body.itemId;
@@ -1998,15 +2062,101 @@ const server = app.listen(PORT, HOST, () => {
   console.log("2. Start the prompt queue. Keep this terminal open.");
 });
 
-async function shutdown(signal) {
-  console.log("\n" + signal + " received. Closing Auto Developer safely...");
-  if (runner) {
-    runner.stop();
-    await runner.closeBrowser().catch(() => {});
-  }
-  server.close(() => process.exit(0));
-  setTimeout(() => process.exit(1), 5000).unref();
+let shutdownPromise = null;
+let fatalErrorHandled = false;
+
+async function shutdown(signal, exitCode = 0) {
+  if (shutdownPromise) return shutdownPromise;
+  shutdownPromise = (async () => {
+    console.log("\\n" + signal + " received. Closing Auto Developer safely...");
+    if (runner) runner.stop();
+
+    const activeTask = runnerPromise;
+    if (activeTask) {
+      await Promise.race([
+        Promise.resolve(activeTask).catch(() => {}),
+        new Promise(resolve => {
+          const timer = setTimeout(resolve, 3500);
+          if (timer.unref) timer.unref();
+        })
+      ]);
+    }
+    if (runner) await runner.closeBrowser().catch(() => {});
+
+    try {
+      if (state.activeOperation && state.activeOperation.status === "running") {
+        finishTrackedOperation(
+          state.activeOperation.id,
+          "interrupted",
+          "Auto Developer s'arrête pendant cette opération. Vérifiez son résultat avant de la relancer."
+        );
+      }
+      if (["running", "paused", "stopping"].includes(state.status)) {
+        state.status = "error";
+        state.lastError = state.lastError || "Auto Developer a été arrêté. Vérifiez la dernière étape avant toute reprise.";
+      }
+      state.browserStatus = "closed";
+      state.browserMode = null;
+      state.finishedAt = new Date().toISOString();
+      persist();
+      log({ type: "application_shutdown", signal, exitCode });
+    } catch (error) {
+      console.error("Could not fully persist shutdown state:", error.message);
+      exitCode = 1;
+    }
+
+    let finished = false;
+    const finalize = () => {
+      if (finished) return;
+      finished = true;
+      try { instanceLock.release(); } catch {}
+      process.exit(exitCode);
+    };
+    server.close(finalize);
+    const forceExit = setTimeout(() => {
+      try { instanceLock.release(); } catch {}
+      process.exit(exitCode || 1);
+    }, 5000);
+    if (forceExit.unref) forceExit.unref();
+  })();
+  return shutdownPromise;
 }
 
-process.on("SIGINT", () => shutdown("SIGINT"));
-process.on("SIGTERM", () => shutdown("SIGTERM"));
+function handleFatalProcessError(error, source) {
+  if (fatalErrorHandled) return;
+  fatalErrorHandled = true;
+  const message = error && error.message ? error.message : String(error || "Unknown fatal error");
+  console.error(source + " — Auto Developer is shutting down:", message);
+  try {
+    log({ type: "fatal_process_error", source, message });
+    if (state.activeOperation && state.activeOperation.status === "running") {
+      finishTrackedOperation(state.activeOperation.id, "interrupted", message);
+    }
+    state.status = "error";
+    state.lastError = source + ": " + message;
+    state.finishedAt = new Date().toISOString();
+    persist();
+  } catch (persistError) {
+    console.error("Fatal error state could not be persisted:", persistError.message);
+  }
+  shutdown(source, 1).catch(shutdownError => {
+    console.error("Fatal shutdown failed:", shutdownError.message);
+    try { instanceLock.release(); } catch {}
+    process.exit(1);
+  });
+}
+
+server.on("error", error => {
+  console.error("Auto Developer could not listen on " + HOST + ":" + PORT + ":", error.message);
+  try { instanceLock.release(); } catch {}
+  process.exitCode = 1;
+  if (error.code === "EADDRINUSE") {
+    console.error("The port is already in use. Close the other process before starting Auto Developer.");
+  }
+  process.exit(1);
+});
+
+process.on("uncaughtException", error => handleFatalProcessError(error, "uncaughtException"));
+process.on("unhandledRejection", reason => handleFatalProcessError(reason, "unhandledRejection"));
+process.on("SIGINT", () => shutdown("SIGINT", 0));
+process.on("SIGTERM", () => shutdown("SIGTERM", 0));

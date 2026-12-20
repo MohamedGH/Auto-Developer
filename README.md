@@ -242,3 +242,17 @@ Browser automation now configures a 10-second default action timeout and a 30-se
 Validation commands report their start, completion, failure, and periodic elapsed-time heartbeat. Each command has a bounded timeout (10 minutes by default, configurable up to 30 minutes), and the dashboard exposes the active validation command. Feature Development preparation, validation, repair and the prompt queue persist operation state; an operation that was still running during a restart is marked as interrupted.
 
 These protections make common browser, network and process stalls visible and bounded. External services and operating-system failures can still occur, but Auto Developer should now fail clearly and allow a safe recovery instead of remaining silently stuck.
+
+
+## Single-instance and operation serialization (v1.18.0)
+
+Auto Developer now takes an exclusive process lock in `data/autodeveloper.lock` before loading or writing state. A second instance that targets the same data directory is rejected with the owning PID; a stale lock is reclaimed only when its recorded process no longer exists. Malformed lock files fail closed and are preserved for inspection. Lock release verifies the owner token so an old process cannot delete a replacement lock.
+
+All state-changing routes use one shared busy predicate covering active queue states, in-flight browser/background promises and tracked operations. Long-running repository preparation, patch application, validation, Git remote configuration, publication and GitHub workflow checks reserve that lock before their first asynchronous step and release it on both success and failure. Browser tab discovery/close also hold the in-process promise lock.
+
+SIGINT/SIGTERM now stop the runner, allow a bounded graceful drain, persist an interrupted operation state, close the browser, and release the process lock. Uncaught exceptions and unhandled rejections trigger a fatal shutdown after recording the error, rather than leaving the server running in an undefined state.
+
+New unit tests cover exclusive instance ownership, stale/corrupt lock recovery, owner-safe release, and the shared busy predicate.
+
+
+Startup recovery also clears persisted transient GitHub Actions / validation busy flags. If validation was interrupted, its pipeline is marked failed so it can be run again; interrupted scans and patch applications are surfaced as errors requiring inspection, and an interrupted push is explicitly marked for remote verification before retrying.
