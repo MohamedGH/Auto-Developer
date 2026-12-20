@@ -267,3 +267,8 @@ New unit tests cover exclusive instance ownership, stale/corrupt lock recovery, 
 
 
 Startup recovery also clears persisted transient GitHub Actions / validation busy flags. If validation was interrupted, its pipeline is marked failed so it can be run again; interrupted scans and patch applications are surfaced as errors requiring inspection, and an interrupted push is explicitly marked for remote verification before retrying.
+
+
+## Détection des opérations bloquées
+
+Le watchdog contrôle la progression toutes les 15 secondes. Après 2 minutes sans heartbeat, il enregistre un diagnostic horodaté (étape, durée, gravité et prochain délai). Les délais de récupération suivent une progression exponentielle de 5, 10, 20, 40 puis 60 secondes maximum. Si le processus de travail est encore actif, Auto Developer ne renvoie jamais un prompt ni ne réapplique un patch : il conserve les diagnostics et évite les doublons. Si le processus a disparu et que l'opération est immobile depuis au moins 4 minutes, les verrous obsolètes sont libérés et l'état est marqué comme interrompu pour permettre une reprise sûre. Les diagnostics sont inclus dans l'état et le rapport exportable.

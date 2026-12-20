@@ -13,6 +13,7 @@ const { readJsonWithBackup, writeJsonAtomic } = require("./state-store");
 const { acquireProcessLock } = require("./process-lock");
 const { isOperationBusy } = require("./operation-guard");
 const { recoverInterruptedOperationState } = require("./operation-recovery");
+const { diagnoseStalledOperation, getRecoveryBackoff } = require("./operation-watchdog");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -2111,6 +2112,49 @@ const server = app.listen(PORT, HOST, () => {
 
 let shutdownPromise = null;
 let fatalErrorHandled = false;
+let lastWatchdogDiagnosticAt = 0;
+
+function monitorFeatureOperation() {
+  const operation = state.activeOperation;
+  if (!operation || operation.status !== "running") return;
+  const diagnostic = diagnoseStalledOperation(operation, { thresholdMs: 120000 });
+  if (!diagnostic) return;
+  const now = Date.now();
+  const sameIncident = operation.watchdogCode === diagnostic.code;
+  if (sameIncident && now - lastWatchdogDiagnosticAt < 30000) return;
+  operation.watchdogCode = diagnostic.code;
+  operation.watchdogSeverity = diagnostic.severity;
+  operation.watchdogAgeMs = diagnostic.ageMs;
+  operation.watchdogDetectedAt = operation.watchdogDetectedAt || new Date(now).toISOString();
+  operation.recoveryAttempts = Math.max(0, Number(operation.recoveryAttempts) || 0);
+  operation.nextRecoveryAt = new Date(now + getRecoveryBackoff(operation.recoveryAttempts)).toISOString();
+  operation.diagnostics = Array.isArray(operation.diagnostics) ? operation.diagnostics : [];
+  operation.diagnostics.push({ ...diagnostic, at: new Date(now).toISOString() });
+  if (operation.diagnostics.length > 30) operation.diagnostics.splice(0, operation.diagnostics.length - 30);
+  operation.message = diagnostic.message + " Récupération différée prévue à " + operation.nextRecoveryAt + ".";
+  lastWatchdogDiagnosticAt = now;
+  log({ type: "operation_watchdog_stalled", operationId: operation.id, label: operation.label, ...diagnostic, retryAt: operation.nextRecoveryAt });
+  // Never resend a prompt or reapply a patch while the original task may still run.
+  if (!runnerPromise && diagnostic.ageMs >= diagnostic.thresholdMs * 2) {
+    operation.status = "interrupted";
+    operation.finishedAt = new Date().toISOString();
+    operation.message = diagnostic.message + " Le processus n'est plus actif : les verrous obsolètes sont libérés et la reprise sûre est disponible.";
+    const notices = recoverInterruptedOperationState(state);
+    state.recoveryNotices = [...(state.recoveryNotices || []), ...notices, operation.message].slice(-30);
+    state.status = "error";
+    state.lastError = operation.message;
+    state.finishedAt = operation.finishedAt;
+    log({ type: "operation_watchdog_recovered", operationId: operation.id, notices, recoveryAttempts: operation.recoveryAttempts });
+  } else if (runnerPromise && !sameIncident) {
+    operation.recoveryAttempts += 1;
+    operation.nextRecoveryAt = new Date(now + getRecoveryBackoff(operation.recoveryAttempts)).toISOString();
+    operation.message += " Le processus répond toujours : aucune relance destructive ne sera lancée.";
+  }
+  persist();
+}
+
+const operationWatchdog = setInterval(monitorFeatureOperation, 15000);
+if (operationWatchdog.unref) operationWatchdog.unref();
 
 async function shutdown(signal, exitCode = 0) {
   if (shutdownPromise) return shutdownPromise;
