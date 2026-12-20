@@ -9,6 +9,7 @@ const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureConte
 const { collectFeatureRepairBlockers, explainFeatureRepairFailure, summarizeFeatureValidation } = require("./feature-repair-diagnostics");
 const { fetchGithubWorkflowStatus, verifyGithubCommitOnBranch, parseGithubRepository } = require("./github-actions");
 const { recoverFeatureQueue } = require("./feature-resume");
+const { readJsonWithBackup, writeJsonAtomic } = require("./state-store");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -48,7 +49,7 @@ function defaultState() {
 
 function loadState() {
   try {
-    const saved = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
+    const saved = readJsonWithBackup(STATE_FILE, defaultState).value;
     const loaded = {
       ...defaultState(),
       ...saved,
@@ -151,7 +152,8 @@ function loadState() {
       loaded.finishedAt = loaded.finishedAt || loaded.activeOperation.finishedAt;
     }
     return loaded;
-  } catch {
+  } catch (error) {
+    if (error && error.code === "STATE_RECOVERY_FAILED") throw error;
     return defaultState();
   }
 }
@@ -162,9 +164,7 @@ let runnerPromise = null;
 const sessionToken = crypto.randomBytes(32).toString("hex");
 
 function persist() {
-  const temporary = STATE_FILE + ".tmp";
-  fs.writeFileSync(temporary, JSON.stringify(state, null, 2), "utf8");
-  fs.renameSync(temporary, STATE_FILE);
+  writeJsonAtomic(STATE_FILE, state);
 }
 
 // Write the normalized/recovered state immediately so a second restart is deterministic.

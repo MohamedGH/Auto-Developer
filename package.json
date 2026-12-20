@@ -1,6 +1,6 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.16.2",
+  "version": "1.17.0",
   "private": true,
   "description": "Resilient ChatGPT-assisted repository automation with verified direct GitHub pushes and strict Actions gating",
   "main": "src/server.js",
@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/automation.js && node --check src/analysis.js && node --check src/fix-pipeline.js && node --check src/features.js && node --check src/feature-repair-diagnostics.js && node --check src/github-actions.js && node --check public/app.js",
+    "check": "node --check src/server.js && node --check src/state-store.js && node --check src/automation.js && node --check src/analysis.js && node --check src/fix-pipeline.js && node --check src/features.js && node --check src/feature-repair-diagnostics.js && node --check src/github-actions.js && node --check public/app.js",
     "test": "node --test src/*.test.js"
   },
   "dependencies": {
