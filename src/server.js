@@ -852,6 +852,7 @@ async function executeFeatureAutomaticRepairLoop(maxIterations) {
       const response = await runner.generateRepairResponse(prompt);
       activeRecord.response = String(response || "").slice(0, 40000);
       activeRecord.responseReceivedAt = new Date().toISOString();
+      currentStage = "response_received";
       appendFeatureRepairEvent(repairLoop, activeRecord, {
         code: "CHATGPT_RESPONSE_RECEIVED",
         stage: currentStage,
