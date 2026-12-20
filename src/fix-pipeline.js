@@ -418,9 +418,10 @@ async function commitAndPush(input) {
   const head = (await git(input.workspacePath, ["rev-parse", "HEAD"])).stdout.trim();
 
   if (head !== input.baseCommit) {
-    const parent = await git(input.workspacePath, ["rev-parse", "HEAD^"]).then(result => result.stdout.trim()).catch(() => "");
+    const commitObject = (await git(input.workspacePath, ["cat-file", "-p", "HEAD"])).stdout;
+    const parent = (commitObject.match(/^parent ([a-f0-9]{40})$/m) || [])[1] || "";
     const subject = (await git(input.workspacePath, ["log", "-1", "--format=%s"])).stdout.trim();
-    const committedFiles = (await git(input.workspacePath, ["diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"])).stdout.split(/\\r?\\n/).filter(Boolean).sort();
+    const committedFiles = (await git(input.workspacePath, ["diff-tree", "--no-commit-id", "--name-only", "-r", input.baseCommit, head])).stdout.split(/\\r?\\n/).filter(Boolean).sort();
     if (parent !== input.baseCommit || subject !== "fix: apply validated Auto Developer corrections" ||
         committedFiles.length !== files.length || committedFiles.some((file, index) => file !== files[index])) {
       throw new Error("Local HEAD differs from the analyzed base and cannot be proven to be this Feature Development publication. No new commit or push was attempted.");

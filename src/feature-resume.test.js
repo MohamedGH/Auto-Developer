@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { getFeatureResumeAction, recoverFeatureQueue } = require("./feature-resume");
+const { getFeatureResumeAction, getFeatureRepairResumeAction, recoverFeatureQueue } = require("./feature-resume");
 
 test("reuses a stored response after interruption instead of resending the prompt", () => {
   assert.equal(getFeatureResumeAction({ response: "implementation result", execution: { phase: "response_received" } }), "continue_response");
