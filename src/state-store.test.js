@@ -15,10 +15,10 @@ test("writes state atomically and retains the previous valid version as backup",
   const directory = temporaryStateDir();
   const file = path.join(directory, "state.json");
   try {
-    writeJsonAtomic(file, { revision: 1, queue: ["first"] });
-    writeJsonAtomic(file, { revision: 2, queue: ["second"] });
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { revision: 2, queue: ["second"] });
-    assert.deepEqual(JSON.parse(fs.readFileSync(file + ".bak", "utf8")), { revision: 1, queue: ["first"] });
+    writeJsonAtomic(file, { revision: 1, queue: [{ text: "first" }] });
+    writeJsonAtomic(file, { revision: 2, queue: [{ text: "second" }] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { revision: 2, queue: [{ text: "second" }] });
+    assert.deepEqual(JSON.parse(fs.readFileSync(file + ".bak", "utf8")), { revision: 1, queue: [{ text: "first" }] });
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -28,13 +28,13 @@ test("recovers a corrupt primary state from the last valid backup and quarantine
   const directory = temporaryStateDir();
   const file = path.join(directory, "state.json");
   try {
-    writeJsonAtomic(file, { revision: 1, queue: ["safe"] });
-    writeJsonAtomic(file, { revision: 2, queue: ["latest"] });
+    writeJsonAtomic(file, { revision: 1, queue: [{ text: "safe" }] });
+    writeJsonAtomic(file, { revision: 2, queue: [{ text: "latest" }] });
     fs.writeFileSync(file, '{"revision":', "utf8");
     const result = readJsonWithBackup(file);
     assert.equal(result.source, "backup");
     assert.equal(result.recovered, true);
-    assert.deepEqual(result.value, { revision: 1, queue: ["safe"] });
+    assert.deepEqual(result.value, { revision: 1, queue: [{ text: "safe" }] });
     assert.ok(result.quarantinedPath && fs.existsSync(result.quarantinedPath));
   } finally {
     fs.rmSync(directory, { recursive: true, force: true });
