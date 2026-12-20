@@ -323,3 +323,42 @@ test("reconciles an already pushed local publication commit without creating or 
     fs.rmSync(temp, { recursive: true, force: true });
   }
 });
+
+
+test("pushes the existing local publication commit after an interruption before remote confirmation", async () => {
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), "auto-dev-push-pending-"));
+  const repo = path.join(temp, "repo");
+  const remote = path.join(temp, "remote.git");
+  fs.mkdirSync(repo);
+  try {
+    execFileSync("git", ["init", "--bare", remote], { stdio: "ignore" });
+    execFileSync("git", ["init", "-b", "main", repo], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "config", "user.name", "Test"], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "config", "user.email", "test@example.invalid"], { stdio: "ignore" });
+    fs.mkdirSync(path.join(repo, "src"));
+    fs.writeFileSync(path.join(repo, "src", "value.js"), "const value = 1;\\n", "utf8");
+    execFileSync("git", ["-C", repo, "add", "."], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "commit", "-m", "baseline"], { stdio: "ignore" });
+    const baseCommit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    execFileSync("git", ["-C", repo, "remote", "add", "origin", remote], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "push", "-u", "origin", "main"], { stdio: "ignore" });
+    fs.writeFileSync(path.join(repo, "src", "value.js"), "const value = 2;\\n", "utf8");
+    const files = ["src/value.js"];
+    const fileHashes = hashPatchFiles(repo, files);
+    execFileSync("git", ["-C", repo, "add", "--", ...files], { stdio: "ignore" });
+    execFileSync("git", ["-C", repo, "-c", "user.name=Auto Developer", "-c", "user.email=auto-developer@localhost", "commit", "-m", "fix: apply validated Auto Developer corrections"], { stdio: "ignore" });
+    const interruptedCommit = execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const input = {
+      workspacePath: repo, branch: "main", baseCommit, changedFiles: files, fileHashes,
+      testsPassed: true, confirmation: "PUSH TO main"
+    };
+    const recovered = await commitAndPush(input);
+    const remoteHead = execFileSync("git", ["--git-dir", remote, "rev-parse", "refs/heads/main"], { encoding: "utf8" }).trim();
+    assert.equal(recovered.commit, interruptedCommit);
+    assert.equal(recovered.recovered, true);
+    assert.equal(remoteHead, interruptedCommit);
+    assert.equal(execFileSync("git", ["-C", repo, "rev-parse", "HEAD"], { encoding: "utf8" }).trim(), interruptedCommit);
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
