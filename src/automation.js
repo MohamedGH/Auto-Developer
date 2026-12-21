@@ -487,31 +487,50 @@ class AutomationRunner {
   }
 
   async assistantSnapshot() {
+    const startedAt = Date.now();
+    const probeErrors = [];
+    const selectorCounts = {};
+    const safeCount = async selector => {
+      try { return await this.page.locator(selector).count(); }
+      catch (error) {
+        probeErrors.push({ probe: "count:" + selector, error: String(error.message || error).slice(0, 240) });
+        return 0;
+      }
+    };
+    const safeLength = async (selector, label) => {
+      try {
+        const locator = this.page.locator(selector).first();
+        if (!await locator.count()) return 0;
+        return String(await locator.innerText() || "").length;
+      } catch (error) {
+        probeErrors.push({ probe: label, error: String(error.message || error).slice(0, 240) });
+        return 0;
+      }
+    };
     const roleSelector = '[data-message-author-role="assistant"]';
     const messages = this.page.locator(roleSelector);
-    const count = await messages.count().catch(() => 0);
-    const selectorCounts = {};
+    const count = await safeCount(roleSelector);
     const fallbackSelectors = [
+      '[data-testid^="conversation-turn-"]',
       '[data-testid^="conversation-turn-"] .markdown',
       '[data-testid^="conversation-turn-"] .prose',
       '[data-testid^="conversation-turn-"] [data-testid="message-content"]',
-      ".markdown",
-      ".prose",
-      '[data-testid="message-content"]',
-      "[data-message-content]"
+      ".markdown", ".prose", '[data-testid="message-content"]', "[data-message-content]"
     ];
-    for (const selector of [roleSelector, '[data-testid^="conversation-turn-"]', ...fallbackSelectors]) {
-      selectorCounts[selector] = await this.page.locator(selector).count().catch(() => 0);
-    }
+    const probeSelectors = [
+      roleSelector, '[data-message-author-role="user"]', ...fallbackSelectors,
+      "main", "body", '[data-testid="prompt-textarea"]', '[contenteditable="true"]',
+      "textarea", '[data-testid="send-button"]', '[data-testid="stop-button"]',
+      'button[aria-label*="Stop"]', 'button[aria-label*="Arrêter"]'
+    ];
+    for (const selector of probeSelectors) selectorCounts[selector] = await safeCount(selector);
 
     let last = count ? messages.nth(count - 1) : null;
     let messageId = null;
     let elementId = null;
     let selectedSource = count ? "assistant-role" : "fallback";
     if (!last) {
-      // ChatGPT has changed its message markup several times. Prefer semantic
-      // assistant content selectors, then use the last markdown/prose block.
-      for (const selector of fallbackSelectors) {
+      for (const selector of fallbackSelectors.slice(1)) {
         const candidate = this.page.locator(selector).last();
         if (await candidate.count().catch(() => 0) && await candidate.isVisible().catch(() => false)) {
           last = candidate;
@@ -524,17 +543,24 @@ class AutomationRunner {
     const markerTexts = [];
     const addTextCandidate = (source, text) => {
       const value = String(text || "").trim();
-      if (value && !markerTexts.some(candidate => candidate.text === value)) {
-        markerTexts.push({ source, text: value });
-      }
+      if (value && !markerTexts.some(candidate => candidate.text === value)) markerTexts.push({ source, text: value });
     };
     const collectText = async (locator, source) => {
-      const total = await locator.count().catch(() => 0);
+      const total = await locator.count().catch(error => {
+        probeErrors.push({ probe: "candidate-count:" + source, error: String(error.message || error).slice(0, 240) });
+        return 0;
+      });
       for (let index = 0; index < total; index++) {
         const node = locator.nth(index);
         if (!await node.isVisible().catch(() => false)) continue;
-        addTextCandidate(source + ".innerText", await node.innerText().catch(() => ""));
-        addTextCandidate(source + ".textContent", await node.evaluate(element => element.textContent || "").catch(() => ""));
+        addTextCandidate(source + ".innerText", await node.innerText().catch(error => {
+          probeErrors.push({ probe: "innerText:" + source, error: String(error.message || error).slice(0, 240));
+          return "";
+        }));
+        addTextCandidate(source + ".textContent", await node.evaluate(element => element.textContent || "").catch(error => {
+          probeErrors.push({ probe: "textContent:" + source, error: String(error.message || error).slice(0, 240));
+          return "";
+        }));
       }
     };
 
@@ -544,19 +570,34 @@ class AutomationRunner {
       for (const selector of [".markdown", ".prose", '[data-testid="message-content"]', "[data-message-content]"]) {
         await collectText(last.locator(selector), selector);
       }
-      addTextCandidate(selectedSource + ".innerText", await last.innerText().catch(() => ""));
-      addTextCandidate(selectedSource + ".textContent", await last.evaluate(element => element.textContent || "").catch(() => ""));
+      addTextCandidate(selectedSource + ".innerText", await last.innerText().catch(error => {
+        probeErrors.push({ probe: "selected-innerText", error: String(error.message || error).slice(0, 240) });
+        return "";
+      }));
+      addTextCandidate(selectedSource + ".textContent", await last.evaluate(element => element.textContent || "").catch(error => {
+        probeErrors.push({ probe: "selected-textContent", error: String(error.message || error).slice(0, 240) });
+        return "";
+      }));
     }
-    const mainTextLength = await this.page.locator("main").first().innerText().then(value => value.length).catch(() => 0);
+
+    const mainTextLength = await safeLength("main", "main.innerText");
+    const bodyTextLength = await safeLength("body", "body.innerText");
+    const composerTextLength = await safeLength('[data-testid="prompt-textarea"]', "composer.innerText");
+    let frameCount = null;
+    try { frameCount = this.page.frames().length; }
+    catch (error) { probeErrors.push({ probe: "frames", error: String(error.message || error).slice(0, 240) }); }
+    let pageTitle = "";
+    let pageUrl = "";
+    try { pageTitle = await this.page.title(); }
+    catch (error) { probeErrors.push({ probe: "page.title", error: String(error.message || error).slice(0, 240) }); }
+    try { pageUrl = this.page.url(); }
+    catch (error) { probeErrors.push({ probe: "page.url", error: String(error.message || error).slice(0, 240) }); }
+
     return {
-      count,
-      id: messageId || elementId,
-      text: markerTexts[0] ? markerTexts[0].text : "",
-      markerTexts,
-      selectedSource,
-      selectorCounts,
-      mainTextLength,
-      pageTitle: await this.page.title().catch(() => "")
+      count, id: messageId || elementId, text: markerTexts[0] ? markerTexts[0].text : "",
+      markerTexts, selectedSource, selectorCounts, mainTextLength, bodyTextLength,
+      composerTextLength, pageTitle, pageUrl, frameCount, probeErrors,
+      snapshotDurationMs: Date.now() - startedAt
     };
   }
 
@@ -625,6 +666,11 @@ class AutomationRunner {
             selectedDomSource: snapshot.selectedSource || null,
             selectorCounts: snapshot.selectorCounts || {},
             mainTextLength: snapshot.mainTextLength || 0,
+            bodyTextLength: snapshot.bodyTextLength || 0,
+            composerTextLength: snapshot.composerTextLength || 0,
+            frameCount: snapshot.frameCount,
+            snapshotDurationMs: snapshot.snapshotDurationMs,
+            probeErrors: snapshot.probeErrors || [],
             pageTitle: snapshot.pageTitle || "",
             candidateCount: (snapshot.markerTexts || []).length,
             candidateLengths: (snapshot.markerTexts || []).map(candidate => ({ source: candidate.source, length: candidate.text.length })),
@@ -712,6 +758,7 @@ class AutomationRunner {
     }
     const baseline = await this.assistantSnapshot();
     const completionMarker = createCompletionMarker();
+    this.log({ type: "response_debug_baseline", completionMarker, assistantMessageCount: baseline.count, responseTextLength: baseline.text.length, selectedDomSource: baseline.selectedSource, selectorCounts: baseline.selectorCounts, mainTextLength: baseline.mainTextLength, bodyTextLength: baseline.bodyTextLength, composerTextLength: baseline.composerTextLength, pageTitle: baseline.pageTitle, pageUrl: baseline.pageUrl, frameCount: baseline.frameCount, probeErrors: baseline.probeErrors });
     if (typeof lifecycle.onPrepared === "function") await lifecycle.onPrepared(baseline, completionMarker);
     await this.sendPrompt(prompt, async () => {
       if (typeof lifecycle.onAccepted === "function") await lifecycle.onAccepted();
