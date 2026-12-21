@@ -365,7 +365,7 @@ class AutomationRunner {
     const probe = this.lastComposerProbe || {};
     const pageInfo = probe.pageInfo || {};
     const pageUrl = String(pageInfo.url || (this.page && !this.page.isClosed() ? this.page.url() : ""));
-    if (!/https?:\\/\\/(chatgpt\\.com|chat\\.openai\\.com)(\\/|$)/i.test(pageUrl)) {
+    if (!/^https?:\/\/(chatgpt\.com|chat\.openai\.com)(\/|$)/i.test(pageUrl)) {
       throw new Error("The selected tab is not a ChatGPT conversation. Select an open chatgpt.com tab, then retry. Current page: " + (pageUrl || "unknown") + ".");
     }
     if (pageInfo.hasLoginForm) {
