@@ -1895,6 +1895,48 @@ app.post("/api/history/clear", (_req, res) => {
   }
 });
 
+app.get("/api/diagnostics/chatgpt", (_req, res) => {
+  try {
+    const rows = fs.existsSync(HISTORY_FILE)
+      ? fs.readFileSync(HISTORY_FILE, "utf8").split(/\r?\n/).filter(Boolean)
+      : [];
+    const relevantTypes = new Set([
+      "response_debug_snapshot", "response_debug_timeout", "response_marker_observed",
+      "response_detected", "prompt_submitted", "prompt_submission_cleared",
+      "browser_disconnected", "browser_attached", "browser_tab_selected",
+      "runner_error", "prompt_error"
+    ]);
+    const events = rows.slice(-1000).reverse().map(line => {
+      try { return JSON.parse(line); } catch { return null; }
+    }).filter(event => event && relevantTypes.has(event.type)).slice(0, 100);
+    const current = state.queue.find(item => ["running", "interrupted", "error"].includes(item.status)) ||
+      state.queue[Math.max(0, Math.min(state.currentIndex, state.queue.length - 1))] || null;
+    const execution = current && current.execution || {};
+    res.json({
+      capturedAt: new Date().toISOString(),
+      appStatus: state.status,
+      browserStatus: state.browserStatus,
+      browserMode: state.browserMode,
+      lastError: state.lastError,
+      task: current ? {
+        id: current.id,
+        label: current.label || current.kind || "Instruction",
+        status: current.status,
+        attempts: current.attempts || 0,
+        phase: execution.phase || null,
+        completionMarker: execution.completionMarker || null,
+        submittedAt: execution.submittedAt || null,
+        responseReceivedAt: execution.responseReceivedAt || null,
+        responseLength: typeof current.response === "string" ? current.response.length : 0,
+        error: current.error || null
+      } : null,
+      events
+    });
+  } catch (error) {
+    res.status(500).json({ error: "Unable to read ChatGPT diagnostics: " + error.message });
+  }
+});
+
 app.post("/api/queue", (req, res) => {
   const prompts = req.body && req.body.prompts;
   if (!Array.isArray(prompts) || prompts.length === 0 || prompts.length > 200) {

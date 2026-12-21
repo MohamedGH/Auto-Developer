@@ -413,6 +413,18 @@
       </div>
     </section>
 
+    <section class="panel chatgpt-debug-panel">
+      <div class="section-head">
+        <div><div class="eyebrow">LIVE DIAGNOSTICS</div><h2>ChatGPT response debug</h2><p>Live evidence showing what Auto Developer sees in the selected ChatGPT tab, the expected marker, browser connection and recovery state.</p></div>
+        <div class="section-actions"><span id="chatgptDebugUpdated" class="history-meta">Not refreshed yet</span><button class="secondary" id="refreshChatgptDebugBtn">Refresh debug</button></div>
+      </div>
+      <div id="chatgptDebugSummary" class="chatgpt-debug-summary"><div class="empty-state">Waiting for diagnostic data.</div></div>
+      <details class="chatgpt-debug-events" open>
+        <summary>Recent response and browser events</summary>
+        <div id="chatgptDebugEvents" class="chatgpt-debug-events-list"><div class="empty-state">No diagnostic events yet.</div></div>
+      </details>
+    </section>
+
     <section class="panel">
       <div class="section-head">
         <div><div class="eyebrow">AUDIT TRAIL</div><h2>Execution history</h2><p>Recent prompt submissions, completions, errors and control actions.</p></div>
