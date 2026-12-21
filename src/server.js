@@ -1882,6 +1882,16 @@ app.get("/api/history", (_req, res) => {
   res.json(history);
 });
 
+app.post("/api/history/clear", (_req, res) => {
+  try {
+    fs.writeFileSync(HISTORY_FILE, "", { encoding: "utf8", flag: "w" });
+    res.json({ cleared: true });
+  } catch (error) {
+    log({ type: "audit_history_clear_error", message: error.message });
+    res.status(500).json({ error: "Could not clear the audit history: " + error.message });
+  }
+});
+
 app.post("/api/queue", (req, res) => {
   const prompts = req.body && req.body.prompts;
   if (!Array.isArray(prompts) || prompts.length === 0 || prompts.length > 200) {

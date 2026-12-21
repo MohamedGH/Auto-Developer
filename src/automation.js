@@ -5,6 +5,7 @@ const { parseStructuredFindings } = require("./analysis");
 const { extractUnifiedPatch } = require("./fix-pipeline");
 const { extractGithubPushReceipt } = require("./features");
 const { getFeatureResumeAction, isFeatureCiCheckpointPhase } = require("./feature-resume");
+const { shouldAcceptStableResponse } = require("./response-completion");
 
 function normalizeCdpEndpoint(value) {
   const input = String(value || "").trim();
@@ -532,18 +533,25 @@ class AutomationRunner {
       const newResponse = this.isNewResponse(snapshot, baseline);
       const text = snapshot.text;
 
-      if (!generating && newResponse && text && text === previousText) {
+      if (newResponse && text && text === previousText) {
         stableChecks += 1;
       } else {
         stableChecks = 0;
       }
       previousText = text;
 
-      if (!generating && newResponse && text && stableChecks >= cfg.stableChecks) {
+      const generatingGraceChecks = Math.max(cfg.stableChecks * 3, 10);
+      if (newResponse && text && shouldAcceptStableResponse({
+        generating,
+        stableChecks,
+        requiredStableChecks: cfg.stableChecks,
+        generatingGraceChecks
+      })) {
         this.log({
           type: "response_detected",
           stableChecks,
-          generationIndicatorObserved: observedGeneration
+          generationIndicatorObserved: observedGeneration,
+          completionFallbackUsed: generating
         });
         return text;
       }

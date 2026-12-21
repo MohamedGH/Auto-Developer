@@ -38,3 +38,16 @@ test("dashboard exposes multi-chat selection, parallel start, worker monitoring 
   assert.ok(app.includes('api("/api/parallel/resume"'));
   assert.ok(app.includes("function renderParallelRun(run)"));
 });
+
+
+test("AUDIT TRAIL exposes a confirmed clear-history action backed by the local API", () => {
+  assert.ok(html.includes('id="clearHistoryBtn"'));
+  assert.ok(app.includes('api("/api/history/clear", {})'));
+  assert.match(app, /Clear the entire AUDIT TRAIL history\?/);
+});
+
+test("ChatGPT response polling includes a stable-text fallback for a stale generation indicator", () => {
+  const automation = fs.readFileSync(path.join(root, "src", "automation.js"), "utf8");
+  assert.match(automation, /generatingGraceChecks = Math\.max\(cfg\.stableChecks \* 3, 10\)/);
+  assert.match(automation, /completionFallbackUsed: generating/);
+});

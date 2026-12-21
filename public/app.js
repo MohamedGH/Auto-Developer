@@ -935,6 +935,20 @@ $("pushFixesBtn").addEventListener("click", async () => {
 });
 
 $("refreshBtn").addEventListener("click", refreshHistory);
+$("clearHistoryBtn").addEventListener("click", async () => {
+  if (!confirm("Clear the entire AUDIT TRAIL history? This cannot be undone.")) return;
+  const button = $("clearHistoryBtn");
+  button.disabled = true;
+  try {
+    await api("/api/history/clear", {});
+    $("history").innerHTML = '<div class="empty-state">No activity yet.</div>';
+    setNotice("AUDIT TRAIL history cleared. New events will continue to be recorded.", "success");
+  } catch (error) {
+    setNotice(error.message, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
 refreshState().then(refreshHistory);
 setInterval(refreshState, 1600);
 setInterval(refreshHistory, 8000);
