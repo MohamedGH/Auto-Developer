@@ -99,3 +99,16 @@ test("assistant snapshot has semantic and resilient ChatGPT DOM fallbacks with s
   assert.ok(source.includes('selectedDomSource: snapshot.selectedSource'));
   assert.ok(source.includes('mainTextLength: snapshot.mainTextLength'));
 });
+
+
+test("ChatGPT diagnostics expose page-wide DOM probes, composer, frames and probe errors", () => {
+  const automation = fs.readFileSync(path.join(root, "src", "automation.js"), "utf8");
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  for (const field of ["bodyTextLength", "composerTextLength", "frameCount", "snapshotDurationMs", "probeErrors", "response_debug_baseline"]) {
+    assert.ok(automation.includes(field), "Missing automation diagnostic: " + field);
+  }
+  assert.ok(server.includes('"response_debug_baseline"'));
+  assert.ok(html.includes('id="chatgptDebugProbe"'));
+  assert.ok(app.includes("probe.selectorCounts"));
+  assert.ok(app.includes("probeErrors"));
+});
