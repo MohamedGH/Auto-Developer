@@ -219,3 +219,24 @@ label{display:grid;gap:5px;margin:10px 0}input{width:100%;background:var(--panel
 .parallel-worker-meta{margin-top:7px;color:var(--muted);font-size:10px;overflow-wrap:anywhere;line-height:1.5}
 .parallel-recovery{padding:9px 11px;background:#302719;border:1px solid #6b5231;border-radius:7px;color:#f1d7a5;font-size:10px;line-height:1.5}
 @media(max-width:650px){.parallel-workers{grid-template-columns:1fr}.parallel-actions{align-items:stretch;flex-direction:column}.parallel-actions button{width:100%}}
+
+
+/* Live ChatGPT completion diagnostics */
+.chatgpt-debug-panel{border-color:#52658c;background:linear-gradient(145deg,#17243c,#101a2d)}
+.chatgpt-debug-summary{margin-top:10px}
+.chatgpt-debug-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.chatgpt-debug-value{min-width:0;padding:9px 10px;border:1px solid #3b4c6c;border-radius:7px;background:#0d1729}
+.chatgpt-debug-value small{display:block;color:#91a5c7;font-size:9px;text-transform:uppercase;letter-spacing:.04em}
+.chatgpt-debug-value strong{display:block;margin-top:5px;color:#e3eaff;font-size:11px;line-height:1.45;overflow-wrap:anywhere}
+.chatgpt-debug-events{margin-top:12px;padding:10px;border:1px solid #3b4c6c;border-radius:8px;background:#0d1729}
+.chatgpt-debug-events>summary{cursor:pointer;color:#d4def2;font-size:11px;font-weight:650}
+.chatgpt-debug-events-list{display:grid;gap:6px;margin-top:9px}
+.chatgpt-debug-event{padding:8px 9px;border-left:3px solid #7297d3;background:#111e33;border-radius:4px}
+.chatgpt-debug-event.error{border-left-color:#d66b80}.chatgpt-debug-event.success{border-left-color:#66bd91}
+.chatgpt-debug-event>div{display:flex;justify-content:space-between;gap:8px;color:#e3eaff;font-size:10px}
+.chatgpt-debug-event time{color:#91a4c5;font-size:9px}
+.chatgpt-debug-event p{margin:4px 0 0;color:#b9c8e2;font-size:9px;line-height:1.5;overflow-wrap:anywhere}
+.chatgpt-debug-ok{margin-top:8px;padding:9px;border:1px solid #3e795f;border-radius:7px;background:#14291f;color:#b8e9ce;font-size:10px}
+.chatgpt-debug-error{margin-top:8px;padding:9px;border:1px solid #874c5c;border-radius:7px;background:#2a1824;color:#f0b8c5;font-size:10px;overflow-wrap:anywhere}
+.chatgpt-debug-error p{margin:4px 0 0}
+@media(max-width:700px){.chatgpt-debug-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}

@@ -64,3 +64,18 @@ test("ChatGPT automation sends a unique explicit completion marker and does not 
   assert.match(automation, /legacy_stability_fallback/);
   assert.match(completion, /append this exact marker as the final line/);
 });
+
+
+test("ChatGPT live diagnostics UI exposes marker, DOM polling, browser and recovery evidence", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const automation = fs.readFileSync(path.join(root, "src", "automation.js"), "utf8");
+  for (const id of ["chatgptDebugSummary", "chatgptDebugEvents", "refreshChatgptDebugBtn", "chatgptDebugUpdated"]) {
+    assert.ok(html.includes('id="' + id + '"'), "Missing ChatGPT diagnostics element: " + id);
+  }
+  assert.ok(app.includes('api("/api/diagnostics/chatgpt")'));
+  assert.ok(app.includes("renderChatgptDiagnostics"));
+  assert.ok(server.includes('app.get("/api/diagnostics/chatgpt"'));
+  assert.ok(automation.includes('type: "response_debug_snapshot"'));
+  assert.ok(automation.includes("markerFound: Boolean(markerMatch)"));
+  assert.ok(automation.includes("candidateLengths:"));
+});

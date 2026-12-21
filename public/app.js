@@ -534,6 +534,67 @@ async function refreshState() {
   finally { stateRefreshBusy = false; }
 }
 
+let chatgptDiagnosticsBusy = false;
+
+function renderChatgptDiagnostics(data) {
+  const task = data.task || {};
+  const latest = (data.events || []).find(event => event.type === "response_debug_snapshot") || null;
+  const marker = latest && latest.completionMarker || task.completionMarker || "No marker persisted";
+  const values = [
+    ["Automation", data.appStatus || "unknown"],
+    ["Browser", (data.browserStatus || "unknown") + (data.browserMode ? " · " + data.browserMode : "")],
+    ["Current task", (task.label || "No active task") + (task.status ? " · " + task.status : "")],
+    ["Execution phase", task.phase || "not submitted / not checkpointed"],
+    ["Expected marker", marker],
+    ["Marker found in DOM", latest ? (latest.markerFound ? "YES" : "NO") : "No polling snapshot yet"],
+    ["Marker stable checks", latest ? String(latest.markerStableChecks || 0) + "/2" : "—"],
+    ["Generation indicator", latest ? (latest.generating ? "VISIBLE" : "not visible") : "—"],
+    ["New assistant response", latest ? (latest.newResponse ? "YES" : "NO") : "—"],
+    ["Assistant messages", latest ? String(latest.assistantMessageCount) : "—"],
+    ["Text length", latest ? String(latest.responseTextLength) + " characters" : "—"],
+    ["DOM candidates", latest ? (latest.candidateCount + " · " + (latest.candidateLengths || []).map(item => item.source + ": " + item.length).join(", ")) : "—"],
+    ["ChatGPT tab", latest && latest.pageUrl || "No connected tab"],
+    ["Response elapsed", latest ? Math.round((latest.elapsedMs || 0) / 1000) + " s" : "—"],
+    ["Saved response length", String(task.responseLength || 0) + " characters"]
+  ];
+  $("chatgptDebugSummary").innerHTML =
+    '<div class="chatgpt-debug-grid">' + values.map(([label, value]) =>
+      '<div class="chatgpt-debug-value"><small>' + escapeHtml(label) + '</small><strong>' + escapeHtml(value) + '</strong></div>'
+    ).join("") + '</div>' +
+    (data.lastError || task.error ? '<div class="chatgpt-debug-error"><b>Last error</b><p>' + escapeHtml(data.lastError || task.error) + '</p></div>' : '') +
+    (latest && latest.markerFound ? '<div class="chatgpt-debug-ok">Marker detected in ' + escapeHtml(latest.markerCandidateSource || "DOM") + ' · trailing text: ' + escapeHtml(latest.markerTrailingTextLength) + ' · stable: ' + escapeHtml(latest.markerStableChecks) + '/2</div>' : '');
+  const events = data.events || [];
+  $("chatgptDebugEvents").innerHTML = events.length ? events.slice(0, 35).map(event => {
+    const level = /timeout|error|disconnected/i.test(event.type || "") ? "error" :
+      /detected|submitted|observed/i.test(event.type || "") ? "success" : "info";
+    const details = [
+      event.completionSignal ? "signal=" + event.completionSignal : "",
+      event.markerFound !== undefined ? "markerFound=" + event.markerFound : "",
+      event.markerCandidateSource ? "source=" + event.markerCandidateSource : "",
+      event.markerStableChecks !== undefined ? "stable=" + event.markerStableChecks : "",
+      event.generating !== undefined ? "generating=" + event.generating : "",
+      event.newResponse !== undefined ? "newResponse=" + event.newResponse : "",
+      event.responseTextLength !== undefined ? "text=" + event.responseTextLength + " chars" : "",
+      event.pageUrl || ""
+    ].filter(Boolean).join(" · ");
+    return '<article class="chatgpt-debug-event ' + level + '"><div><b>' + escapeHtml(event.type || "event") + '</b><time>' +
+      escapeHtml(event.at ? new Date(event.at).toLocaleTimeString() : "") + '</time></div><p>' + escapeHtml(details || event.message || event.completionMarker || "") + '</p></article>';
+  }).join("") : '<div class="empty-state">No response diagnostics yet. Start an instruction and keep this panel open.</div>';
+  $("chatgptDebugUpdated").textContent = "Updated " + new Date(data.capturedAt || Date.now()).toLocaleTimeString();
+}
+
+async function refreshChatgptDiagnostics() {
+  if (chatgptDiagnosticsBusy) return;
+  chatgptDiagnosticsBusy = true;
+  try {
+    renderChatgptDiagnostics(await api("/api/diagnostics/chatgpt"));
+  } catch (error) {
+    $("chatgptDebugSummary").innerHTML = '<div class="chatgpt-debug-error">' + escapeHtml(error.message) + '</div>';
+  } finally {
+    chatgptDiagnosticsBusy = false;
+  }
+}
+
 async function refreshHistory() {
   if (historyBusy) return;
   historyBusy = true;
@@ -935,6 +996,7 @@ $("pushFixesBtn").addEventListener("click", async () => {
 });
 
 $("refreshBtn").addEventListener("click", refreshHistory);
+$("refreshChatgptDebugBtn").addEventListener("click", refreshChatgptDiagnostics);
 $("clearHistoryBtn").addEventListener("click", async () => {
   if (!confirm("Clear the entire AUDIT TRAIL history? This cannot be undone.")) return;
   const button = $("clearHistoryBtn");
@@ -949,9 +1011,9 @@ $("clearHistoryBtn").addEventListener("click", async () => {
     button.disabled = false;
   }
 });
-refreshState().then(refreshHistory);
+refreshState().then(refreshHistory).then(refreshChatgptDiagnostics);
 setInterval(refreshState, 1600);
-setInterval(refreshHistory, 8000);
+setInterval(refreshHistory, 8000);\nsetInterval(refreshChatgptDiagnostics, 2200);
 window.addEventListener("error", event => {
   const message = event && event.message ? event.message : "Erreur JavaScript inconnue.";
   setNotice("Erreur de l'interface : " + message + ". Actualisez la page si le problème persiste.", "error");
