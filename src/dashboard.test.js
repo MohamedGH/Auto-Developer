@@ -58,7 +58,9 @@ test("ChatGPT automation sends a unique explicit completion marker and does not 
   const completion = fs.readFileSync(path.join(root, "src", "response-completion.js"), "utf8");
   assert.match(automation, /completionMarker: createCompletionMarker\(\)/);
   assert.match(automation, /waitForCompletion\(baseline, completionMarker\)/);
-  assert.match(automation, /extractCompletedResponse\(text, completionMarker\)/);
+  assert.match(automation, /findCompletionInCandidates\(snapshot\.markerTexts \|\| \[text\], completionMarker\)/);
+  assert.match(automation, /markerStableChecks >= 2/);
+  assert.match(automation, /assistant\.textContent/);
   assert.match(automation, /legacy_stability_fallback/);
   assert.match(completion, /append this exact marker as the final line/);
 });

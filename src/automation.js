@@ -5,7 +5,7 @@ const { parseStructuredFindings } = require("./analysis");
 const { extractUnifiedPatch } = require("./fix-pipeline");
 const { extractGithubPushReceipt } = require("./features");
 const { getFeatureResumeAction, isFeatureCiCheckpointPhase } = require("./feature-resume");
-const { shouldAcceptStableResponse, createCompletionMarker, buildPromptWithCompletionMarker, extractCompletedResponse } = require("./response-completion");
+const { shouldAcceptStableResponse, createCompletionMarker, buildPromptWithCompletionMarker, findCompletionInCandidates } = require("./response-completion");
 
 function normalizeCdpEndpoint(value) {
   const input = String(value || "").trim();
@@ -489,31 +489,53 @@ class AutomationRunner {
   async assistantSnapshot() {
     const messages = this.page.locator('[data-message-author-role="assistant"]');
     const count = await messages.count();
-    if (count) {
-      const last = messages.nth(count - 1);
+    const last = count ? messages.nth(count - 1) : this.page.locator(".markdown").last();
+    const markerTexts = [];
+    const addTextCandidate = (source, text) => {
+      const value = String(text || "").trim();
+      if (value && !markerTexts.some(candidate => candidate.text === value)) {
+        markerTexts.push({ source, text: value });
+      }
+    };
+    const collectText = async (locator, source) => {
+      const total = await locator.count().catch(() => 0);
+      for (let index = 0; index < total; index++) {
+        const node = locator.nth(index);
+        if (!await node.isVisible().catch(() => false)) continue;
+        addTextCandidate(source + ".innerText", await node.innerText().catch(() => ""));
+        addTextCandidate(source + ".textContent", await node.evaluate(element => element.textContent || "").catch(() => ""));
+      }
+    };
+
+    if (await last.count().catch(() => 0)) {
       const messageId = await last.getAttribute("data-message-id").catch(() => null);
       const elementId = await last.getAttribute("id").catch(() => null);
+      if (count) {
+        for (const selector of [".markdown", '[data-testid="message-content"]', "[data-message-content]"]) {
+          await collectText(last.locator(selector), selector);
+        }
+      }
+      addTextCandidate("assistant.innerText", await last.innerText().catch(() => ""));
+      addTextCandidate("assistant.textContent", await last.evaluate(element => element.textContent || "").catch(() => ""));
       return {
         count,
         id: messageId || elementId,
-        text: (await last.innerText().catch(() => "")).trim()
+        text: markerTexts[0] ? markerTexts[0].text : "",
+        markerTexts
       };
     }
-    const fallback = this.page.locator(".markdown").last();
-    if (await fallback.count() && await fallback.isVisible().catch(() => false)) {
-      return {
-        count: 0,
-        id: await fallback.getAttribute("id").catch(() => null),
-        text: (await fallback.innerText().catch(() => "")).trim()
-      };
-    }
-    return { count: 0, id: null, text: "" };
+
+    return { count: 0, id: null, text: "", markerTexts: [] };
   }
 
   isNewResponse(snapshot, baseline) {
     if (snapshot.count > baseline.count) return true;
     if (snapshot.id && baseline.id && snapshot.id !== baseline.id) return true;
-    return Boolean(snapshot.text && snapshot.text !== baseline.text);
+    if (snapshot.text && snapshot.text !== baseline.text) return true;
+    if (!Array.isArray(baseline.markerTexts)) return false;
+    const currentCandidates = (snapshot.markerTexts || []).map(candidate => candidate.text);
+    const previousCandidates = new Set(baseline.markerTexts.map(candidate => candidate.text));
+    return currentCandidates.some(text => text && !previousCandidates.has(text));
   }
 
   async waitForCompletion(baseline, completionMarker = null) {
@@ -524,6 +546,8 @@ class AutomationRunner {
     let previousText = "";
     let stableChecks = 0;
     let observedGeneration = false;
+    let previousMarkerResponse = null;
+    let markerStableChecks = 0;
 
     while (Date.now() < deadline) {
       await this.checkpoint();
@@ -542,18 +566,37 @@ class AutomationRunner {
       previousText = text;
 
       if (completionMarker) {
-        const completedText = newResponse && text
-          ? extractCompletedResponse(text, completionMarker)
+        const markerMatch = newResponse
+          ? findCompletionInCandidates(snapshot.markerTexts || [text], completionMarker)
           : null;
-        if (completedText !== null) {
+        if (markerMatch) {
+          if (markerMatch.response === previousMarkerResponse) markerStableChecks += 1;
+          else markerStableChecks = 1;
+          previousMarkerResponse = markerMatch.response;
+          if (markerStableChecks >= 2) {
+            this.log({
+              type: "response_detected",
+              completionSignal: "explicit_marker",
+              completionMarker,
+              markerCandidateSource: markerMatch.candidateSource,
+              markerCandidateIndex: markerMatch.candidateIndex,
+              markerTrailingTextLength: markerMatch.trailingTextLength,
+              markerStableChecks,
+              generationIndicatorObserved: observedGeneration
+            });
+            return markerMatch.response;
+          }
           this.log({
-            type: "response_detected",
-            completionSignal: "explicit_marker",
+            type: "response_marker_observed",
             completionMarker,
-            stableChecks,
-            generationIndicatorObserved: observedGeneration
+            markerCandidateSource: markerMatch.candidateSource,
+            markerCandidateIndex: markerMatch.candidateIndex,
+            markerTrailingTextLength: markerMatch.trailingTextLength,
+            markerStableChecks
           });
-          return completedText;
+        } else {
+          previousMarkerResponse = null;
+          markerStableChecks = 0;
         }
       } else {
         // Compatibility path for responses submitted by older app versions,

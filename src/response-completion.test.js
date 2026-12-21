@@ -6,6 +6,8 @@ const {
   shouldAcceptStableResponse,
   createCompletionMarker,
   buildPromptWithCompletionMarker,
+  normalizeCompletionCandidate,
+  findCompletionInCandidates,
   extractCompletedResponse
 } = require("./response-completion");
 
@@ -55,16 +57,45 @@ test("adds an explicit final-line instruction to the ChatGPT prompt", () => {
   assert.ok(prompt.endsWith(marker + "\nDo not output this marker earlier, quote it, or put it inside a code block. If you cannot complete the task, explain the blocker and still put the marker on the final line. The marker is a machine-readable end-of-response signal."));
 });
 
-test("accepts only the exact marker on the final non-empty line and strips it from the response", () => {
+test("finds a marker when ChatGPT's message container appends interface text after the answer", () => {
+  const marker = "AUTO_DEV_DONE_0123456789ABCDEF0123456789ABCDEF";
+  const result = findCompletionInCandidates([
+    { source: "message.innerText", text: "Done.\n" + marker + "\nCopy\nGood response" }
+  ], marker);
+  assert.equal(result.response, "Done.");
+  assert.equal(result.candidateSource, "message.innerText");
+  assert.ok(result.trailingTextLength > 0);
+});
+
+test("checks rendered text and raw textContent candidates independently", () => {
+  const marker = "AUTO_DEV_DONE_0123456789ABCDEF0123456789ABCDEF";
+  const result = findCompletionInCandidates([
+    { source: "markdown.innerText", text: "Done without marker" },
+    { source: "markdown.textContent", text: "Done.\n" + marker }
+  ], marker);
+  assert.equal(result.response, "Done.");
+  assert.equal(result.candidateSource, "markdown.textContent");
+  assert.equal(result.candidateIndex, 1);
+});
+
+test("normalizes zero-width characters and non-breaking spaces before matching", () => {
+  const marker = "AUTO_DEV_DONE_0123456789ABCDEF0123456789ABCDEF";
+  const contaminated = marker.slice(0, 12) + "\u200B" + marker.slice(12);
+  assert.equal(normalizeCompletionCandidate("Done.\u00A0" + contaminated), "Done. " + marker);
+  assert.equal(extractCompletedResponse("Done.\u00A0" + contaminated, marker), "Done.");
+});
+
+test("accepts a marker surrounded by markdown emphasis but not embedded in another token", () => {
+  const marker = "AUTO_DEV_DONE_0123456789ABCDEF0123456789ABCDEF";
+  assert.equal(extractCompletedResponse("Done.\n*" + marker + "*", marker), "Done.");
+  assert.equal(extractCompletedResponse("Done.\nX" + marker, marker), null);
+  assert.equal(extractCompletedResponse("Done.\n" + marker + "X", marker), null);
+});
+
+test("accepts only the exact current marker and strips it from the response", () => {
   const marker = "AUTO_DEV_DONE_0123456789ABCDEF0123456789ABCDEF";
   assert.equal(extractCompletedResponse("Implementation done.\n" + marker, marker), "Implementation done.");
-  assert.equal(extractCompletedResponse("Implementation done.\n" + marker + "\nMore text", marker), null);
   assert.equal(extractCompletedResponse("Implementation done.\nAUTO_DEV_DONE_WRONG", marker), null);
   assert.equal(extractCompletedResponse("Implementation done.", marker), null);
   assert.equal(extractCompletedResponse(marker, marker), null);
-});
-
-test("does not accept a marker that appears before the end of the response", () => {
-  const marker = "AUTO_DEV_DONE_0123456789ABCDEF0123456789ABCDEF";
-  assert.equal(extractCompletedResponse(marker + "\nAdditional response text", marker), null);
 });
