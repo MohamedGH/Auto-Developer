@@ -867,6 +867,7 @@ class AutomationRunner {
           } else {
             this.reportProgress("chatgpt_submission", "Envoi de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");
             const baseline = await this.assistantSnapshot();
+            this.log({ type: "response_debug_baseline", itemId: item.id, completionMarker: null, assistantMessageCount: baseline.count, responseTextLength: baseline.text.length, selectedDomSource: baseline.selectedSource, selectorCounts: baseline.selectorCounts, mainTextLength: baseline.mainTextLength, bodyTextLength: baseline.bodyTextLength, composerTextLength: baseline.composerTextLength, pageTitle: baseline.pageTitle, pageUrl: baseline.pageUrl, frameCount: baseline.frameCount, probeErrors: baseline.probeErrors });
             item.execution = {
               phase: "submitting",
               completionMarker: createCompletionMarker(),
