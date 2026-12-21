@@ -1,5 +1,19 @@
 "use strict";
 
+const FEATURE_CI_CHECKPOINT_PHASES = new Set([
+  "ci_repair_submitting",
+  "ci_repair_submitted",
+  "ci_repair_response_received",
+  "ci_repair_pushed",
+  "ci_workflow_verification",
+  "ci_workflow_failed",
+  "ci_workflow_verified"
+]);
+
+function isFeatureCiCheckpointPhase(phase) {
+  return FEATURE_CI_CHECKPOINT_PHASES.has(String(phase || ""));
+}
+
 function getFeatureResumeAction(item) {
   if (!item || !item.execution || typeof item.execution !== "object") return "manual_review";
   const execution = item.execution;
@@ -92,4 +106,4 @@ function recoverFeatureQueue(state) {
   return state.featureRecovery;
 }
 
-module.exports = { getFeatureResumeAction, getFeatureRepairResumeAction, recoverFeatureQueue };
+module.exports = { isFeatureCiCheckpointPhase, getFeatureResumeAction, getFeatureRepairResumeAction, recoverFeatureQueue };

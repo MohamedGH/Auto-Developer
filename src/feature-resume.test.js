@@ -102,3 +102,19 @@ test("blocks an ambiguous CI repair submission instead of risking a duplicate pr
     execution: { phase: "ci_repair_submitting", ciRepairBaseline: { count: 3 } }
   }), "manual_review");
 });
+
+
+test("identifies durable CI repair checkpoints that the queue runner must not overwrite", () => {
+  const { isFeatureCiCheckpointPhase } = require("./feature-resume");
+  for (const phase of [
+    "ci_repair_submitting",
+    "ci_repair_submitted",
+    "ci_repair_response_received",
+    "ci_repair_pushed",
+    "ci_workflow_verification",
+    "ci_workflow_failed",
+    "ci_workflow_verified"
+  ]) assert.equal(isFeatureCiCheckpointPhase(phase), true, phase);
+  assert.equal(isFeatureCiCheckpointPhase("response_received"), false);
+  assert.equal(isFeatureCiCheckpointPhase("push_verification"), false);
+});

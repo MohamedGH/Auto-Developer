@@ -4,7 +4,7 @@ const { chromium } = require("playwright");
 const { parseStructuredFindings } = require("./analysis");
 const { extractUnifiedPatch } = require("./fix-pipeline");
 const { extractGithubPushReceipt } = require("./features");
-const { getFeatureResumeAction } = require("./feature-resume");
+const { getFeatureResumeAction, isFeatureCiCheckpointPhase } = require("./feature-resume");
 
 function normalizeCdpEndpoint(value) {
   const input = String(value || "").trim();
@@ -682,8 +682,10 @@ class AutomationRunner {
             }
             const receipt = item.pushReceipt || extractGithubPushReceipt(response);
             item.pushReceipt = receipt;
-            item.execution.phase = "push_verification";
-            item.execution.pushVerificationStartedAt = new Date().toISOString();
+            if (!isFeatureCiCheckpointPhase(item.execution && item.execution.phase)) {
+              item.execution.phase = "push_verification";
+              item.execution.pushVerificationStartedAt = new Date().toISOString();
+            }
             this.persist();
             const workflow = await this.onFeaturePushed({ item, receipt, runner: this });
             item.workflowStatus = workflow;
