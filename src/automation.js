@@ -554,7 +554,7 @@ class AutomationRunner {
         const node = locator.nth(index);
         if (!await node.isVisible().catch(() => false)) continue;
         addTextCandidate(source + ".innerText", await node.innerText().catch(error => {
-          probeErrors.push({ probe: "innerText:" + source, error: String(error.message || error).slice(0, 240));
+          probeErrors.push({ probe: "innerText:" + source, error: String(error.message || error).slice(0, 240) });
           return "";
         }));
         addTextCandidate(source + ".textContent", await node.evaluate(element => element.textContent || "").catch(error => {
