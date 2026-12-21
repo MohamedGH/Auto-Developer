@@ -87,7 +87,7 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 
 
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
-  assert.ok(html.includes('<script src="/app.js?v=operation-groups-2"></script>'));
+  assert.ok(html.includes('<script src="/app.js?v=clear-debug-1"></script>'));
 });
 
 
@@ -131,4 +131,22 @@ test("ChatGPT debug is compartmentalized into independent operation groups with 
   assert.ok(app.includes("function renderChatgptOperationGroups"));
   assert.ok(app.includes("durationMs"));
   assert.ok(app.includes("Erreur de cette opération"));
+});
+
+
+test("Clear debug button clears only the ChatGPT diagnostics view and preserves AUDIT TRAIL", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  assert.ok(html.includes('id="clearChatgptDebugBtn"'));
+  assert.ok(app.includes('api("/api/diagnostics/chatgpt/clear", {})'));
+  assert.ok(app.includes("The AUDIT TRAIL, task queue and saved responses will be preserved."));
+  assert.ok(server.includes('app.post("/api/diagnostics/chatgpt/clear"'));
+  assert.ok(server.includes("CHATGPT_DEBUG_CLEAR_FILE"));
+  assert.ok(server.includes("markChatgptDebugClearedAt()"));
+  assert.ok(server.includes("auditTrailPreserved: true"));
+  assert.ok(server.includes("debugClearedAt: clearedAt"));
+  const routeStart = server.indexOf('app.post("/api/diagnostics/chatgpt/clear"');
+  const routeEnd = server.indexOf('app.get("/api/diagnostics/chatgpt"', routeStart);
+  const clearRoute = server.slice(routeStart, routeEnd);
+  assert.equal(clearRoute.includes("HISTORY_FILE"), false, "Clear debug must not rewrite or truncate AUDIT TRAIL.");
+  assert.equal(clearRoute.includes("state.queue"), false, "Clear debug must not mutate the task queue.");
 });
