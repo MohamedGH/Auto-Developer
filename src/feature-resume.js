@@ -28,7 +28,22 @@ function recoverFeatureQueue(state) {
   if (!featureItems.length) return null;
   const wasActive = ["running", "paused", "stopping", "stopped"].includes(state.status);
   const currentPending = featureItems.find(item => item.status === "pending" && Number(item.index) === Number(state.currentIndex));
-  if (wasActive && currentPending && !currentPending.execution) currentPending.execution = { phase: "prepared", preparedAt: new Date().toISOString() };
+  if (wasActive && currentPending && !currentPending.execution) {
+    currentPending.execution = { phase: "prepared", preparedAt: new Date().toISOString() };
+  }
+
+  // The runner persists status=running before taking the assistant snapshot and
+  // before persisting phase=submitting. If it crashes in that narrow interval,
+  // no prompt has been sent yet, so the first submission is safe to resume.
+  const currentRunningWithoutCheckpoint = featureItems.find(item =>
+    item.status === "running" &&
+    Number(item.index) === Number(state.currentIndex) &&
+    !item.execution
+  );
+  if (wasActive && currentRunningWithoutCheckpoint) {
+    currentRunningWithoutCheckpoint.execution = { phase: "prepared", preparedAt: new Date().toISOString() };
+  }
+
   const candidates = featureItems.filter(item =>
     item.status === "running" ||
     (item.status === "error" && item.execution && getFeatureResumeAction(item) !== "manual_review") ||
