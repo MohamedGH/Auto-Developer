@@ -8,17 +8,32 @@ const { getFeatureResumeAction, isFeatureCiCheckpointPhase } = require("./featur
 
 function normalizeCdpEndpoint(value) {
   const input = String(value || "").trim();
-  if (!input) throw new Error("Enter the local browser debugging endpoint, for example http://127.0.0.1:9222.");
+  if (!input) throw new Error("Enter remote-debugging://chrome, remote-debugging://msedge, or a local CDP endpoint such as http://127.0.0.1:9222.");
 
   let url;
   try {
     url = new URL(input);
   } catch {
-    throw new Error("The browser endpoint is invalid. Use a URL such as http://127.0.0.1:9222.");
+    throw new Error("The browser endpoint is invalid. Use remote-debugging://chrome, remote-debugging://msedge, or http://127.0.0.1:9222.");
+  }
+
+  if (url.protocol === "remote-debugging:") {
+    const channel = url.hostname.toLowerCase();
+    const supportedChannels = [
+      "chrome", "chrome-beta", "chrome-dev", "chrome-canary",
+      "msedge", "msedge-beta", "msedge-dev", "msedge-canary"
+    ];
+    if (!supportedChannels.includes(channel)) {
+      throw new Error("Unsupported remote-debugging browser. Use Chrome or Microsoft Edge (stable, beta, dev, or canary).");
+    }
+    if (url.username || url.password || url.port || (url.pathname && url.pathname !== "/") || url.search || url.hash) {
+      throw new Error("Use only a browser channel URL, for example remote-debugging://chrome or remote-debugging://msedge.");
+    }
+    return "remote-debugging://" + channel;
   }
 
   if (!["http:", "https:", "ws:", "wss:"].includes(url.protocol)) {
-    throw new Error("The browser endpoint must use HTTP or WebSocket.");
+    throw new Error("The browser endpoint must use HTTP, WebSocket, or a supported remote-debugging channel.");
   }
   if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname.toLowerCase())) {
     throw new Error("For security, Auto Developer only connects to a browser debugging endpoint on this computer.");
@@ -278,7 +293,11 @@ class AutomationRunner {
       return await readBrowserTabs(browser);
     } catch (error) {
       if (/ECONNREFUSED|connect ECONNREFUSED|failed to connect|websocket error/i.test(error.message)) {
-        throw new Error("Could not reach that browser. Start Chrome or Edge with remote debugging enabled and check the endpoint and port.");
+        if (safeEndpoint.startsWith("remote-debugging://")) {
+          const inspectUrl = safeEndpoint.includes("msedge") ? "edge://inspect/#remote-debugging" : "chrome://inspect/#remote-debugging";
+          throw new Error("Could not reach the browser through Playwright remote debugging. Open " + inspectUrl + " in that browser and enable \"Allow remote debugging for this browser instance\", then retry. You can also use the Playwright Extension connection above.");
+        }
+        throw new Error("Could not reach the browser's CDP endpoint. For a manually configured endpoint, start Chrome or Edge with --remote-debugging-port=9222 and use http://127.0.0.1:9222. Otherwise use remote-debugging://chrome or remote-debugging://msedge, or the Playwright Extension connection above.");
       }
       throw new Error("Could not read browser tabs: " + error.message);
     } finally {

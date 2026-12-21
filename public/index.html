@@ -66,8 +66,8 @@
       </div>
       <p class="browser-attach-help">Connect, approve the Playwright Extension prompt, then share the ChatGPT tab when prompted.</p>
       <div class="browser-attach-fields">
-        <label>Local debugging endpoint
-          <input id="cdpEndpoint" type="url" value="http://127.0.0.1:9222" placeholder="http://127.0.0.1:9222">
+        <label>Browser connection URL
+          <input id="cdpEndpoint" type="text" inputmode="url" value="remote-debugging://chrome" placeholder="remote-debugging://chrome or http://127.0.0.1:9222" autocomplete="off">
         </label>
         <button class="secondary" id="findBrowserTabsBtn">Find open tabs</button>
         <label>Detected ChatGPT conversations
@@ -77,7 +77,7 @@
         </label>
         <button class="primary" id="connectBrowserTabBtn" disabled>Connect selected tab</button>
       </div>
-      <p class="browser-attach-help"><strong>Advanced alternative:</strong> the debugging endpoint below requires Chrome/Edge to start with <code>--remote-debugging-port</code> and a dedicated <code>--user-data-dir</code>. The extension option above works with your normal open browser profile.</p>
+      <p class="browser-attach-help"><strong>Alternative without the extension:</strong> the default <code>remote-debugging://chrome</code> connects to the current Chrome installation. First open <code>chrome://inspect/#remote-debugging</code> and enable <strong>Allow remote debugging for this browser instance</strong>. For Edge, use <code>remote-debugging://msedge</code>. A manual <code>http://127.0.0.1:9222</code> endpoint still requires a browser started with <code>--remote-debugging-port=9222</code>. You can use either this method or the Playwright Extension connection above.</p>
     </section>
 
     <section class="panel parallel-execution-panel" id="parallelExecutionPanel">

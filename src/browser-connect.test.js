@@ -40,16 +40,22 @@ function createRunner(browser) {
   return { runner, state, browserType };
 }
 
-test("accepts loopback HTTP and WebSocket debugging endpoints", () => {
+test("accepts loopback CDP endpoints and built-in Chrome or Edge remote-debugging channels", () => {
   assert.equal(normalizeCdpEndpoint("http://127.0.0.1:9222"), "http://127.0.0.1:9222");
   assert.equal(normalizeCdpEndpoint("http://localhost:9222/"), "http://localhost:9222");
   assert.equal(normalizeCdpEndpoint("ws://[::1]:9222/devtools/browser/id"), "ws://[::1]:9222/devtools/browser/id");
+  assert.equal(normalizeCdpEndpoint("remote-debugging://chrome"), "remote-debugging://chrome");
+  assert.equal(normalizeCdpEndpoint("remote-debugging://msedge"), "remote-debugging://msedge");
+  assert.equal(normalizeCdpEndpoint("remote-debugging://chrome-beta"), "remote-debugging://chrome-beta");
 });
 
 test("rejects remote hosts, credentials, and unsupported protocols", () => {
   assert.throws(() => normalizeCdpEndpoint("http://192.168.1.20:9222"), /only connects.*this computer/i);
   assert.throws(() => normalizeCdpEndpoint("http://user:pass@127.0.0.1:9222"), /credentials/i);
-  assert.throws(() => normalizeCdpEndpoint("file:///tmp/browser"), /HTTP or WebSocket/i);
+  assert.throws(() => normalizeCdpEndpoint("file:///tmp/browser"), /HTTP, WebSocket, or a supported remote-debugging channel/i);
+  assert.throws(() => normalizeCdpEndpoint("remote-debugging://firefox"), /Unsupported remote-debugging browser/i);
+  assert.throws(() => normalizeCdpEndpoint("remote-debugging://chrome/Profile 1"), /Use only a browser channel URL/i);
+  assert.throws(() => normalizeCdpEndpoint("remote-debugging://user@chrome"), /Use only a browser channel URL/i);
 });
 
 test("normalizes Chrome profile folder names and rejects path traversal", () => {
@@ -70,6 +76,37 @@ test("rejects a stale or invalid tab selection", () => {
   const browser = { contexts: () => [{ pages: () => [] }] };
   assert.throws(() => selectBrowserPage(browser, 2, 0), /no longer available/i);
   assert.throws(() => selectBrowserPage(browser, 0, -1), /valid browser window and tab/i);
+});
+
+test("discovers tabs through Chrome's built-in remote-debugging channel", async () => {
+  const pages = [
+    { isClosed: () => false, title: async () => "ChatGPT", url: () => "https://chatgpt.com/c/123" }
+  ];
+  const { browser } = createFakeBrowser(pages);
+  const { runner, browserType } = createRunner(browser);
+  const tabs = await runner.listBrowserTabs("remote-debugging://chrome");
+  assert.equal(browserType.lastEndpoint, "remote-debugging://chrome");
+  assert.equal(tabs.length, 1);
+  assert.equal(browser.closeCalls, 1);
+});
+
+test("shows the built-in remote-debugging permission when the channel cannot be reached", async () => {
+  const runner = new AutomationRunner({
+    state: {},
+    persist() {},
+    log() {},
+    browserType: {
+      async connectOverCDP() {
+        const error = new Error("connect ECONNREFUSED");
+        error.code = "ECONNREFUSED";
+        throw error;
+      }
+    }
+  });
+  await assert.rejects(
+    () => runner.listBrowserTabs("remote-debugging://chrome"),
+    /chrome:\/\/inspect\/#remote-debugging.*Allow remote debugging for this browser instance/i
+  );
 });
 
 test("discovers tabs and disconnects its temporary CDP client", async () => {
