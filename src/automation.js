@@ -558,7 +558,7 @@ class AutomationRunner {
           return "";
         }));
         addTextCandidate(source + ".textContent", await node.evaluate(element => element.textContent || "").catch(error => {
-          probeErrors.push({ probe: "textContent:" + source, error: String(error.message || error).slice(0, 240));
+          probeErrors.push({ probe: "textContent:" + source, error: String(error.message || error).slice(0, 240) });
           return "";
         }));
       }
