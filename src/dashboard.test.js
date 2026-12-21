@@ -139,6 +139,10 @@ test("Clear debug button clears only the ChatGPT diagnostics view and preserves 
   assert.ok(html.includes('id="clearChatgptDebugBtn"'));
   assert.ok(app.includes('api("/api/diagnostics/chatgpt/clear", {})'));
   assert.ok(app.includes("The AUDIT TRAIL, task queue and saved responses will be preserved."));
+  assert.ok(app.includes("clearChatgptDiagnosticsView();"));
+  assert.ok(app.includes("refreshChatgptDiagnostics({ force: true })"));
+  assert.ok(app.includes("requestId === chatgptDiagnosticsRequestId"), "Stale diagnostic polls must not repaint the cleared view.");
+  assert.ok(app.includes("chatgptDiagnosticsRequestPromise"), "Concurrent diagnostic refreshes must be coordinated.");
   assert.ok(server.includes('app.post("/api/diagnostics/chatgpt/clear"'));
   assert.ok(server.includes("CHATGPT_DEBUG_CLEAR_FILE"));
   assert.ok(server.includes("markChatgptDebugClearedAt()"));
