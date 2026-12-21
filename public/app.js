@@ -642,7 +642,8 @@ async function copyDebugText(text) {
   if (!copied) throw new Error("Clipboard access was denied by the browser. Allow clipboard access for the local Auto Developer page and retry.");
 }
 
-let chatgptDiagnosticsBusy = false;
+let chatgptDiagnosticsRequestId = 0;
+let chatgptDiagnosticsRequestPromise = null;
 
 function renderChatgptDiagnostics(data) {
   const task = data.task || {};
@@ -720,16 +721,37 @@ function renderChatgptDiagnostics(data) {
   $("chatgptDebugUpdated").textContent = "Updated " + new Date(data.capturedAt || Date.now()).toLocaleTimeString();
 }
 
-async function refreshChatgptDiagnostics() {
-  if (chatgptDiagnosticsBusy) return;
-  chatgptDiagnosticsBusy = true;
-  try {
-    renderChatgptDiagnostics(await api("/api/diagnostics/chatgpt"));
-  } catch (error) {
-    $("chatgptDebugSummary").innerHTML = '<div class="chatgpt-debug-error">' + escapeHtml(error.message) + '</div>';
-  } finally {
-    chatgptDiagnosticsBusy = false;
-  }
+async function refreshChatgptDiagnostics(options = {}) {
+  const force = options.force === true;
+  if (chatgptDiagnosticsRequestPromise && !force) return chatgptDiagnosticsRequestPromise;
+
+  const requestId = ++chatgptDiagnosticsRequestId;
+  const request = (async () => {
+    try {
+      const data = await api("/api/diagnostics/chatgpt");
+      // A response started before Clear debug must never repaint stale diagnostics.
+      if (requestId === chatgptDiagnosticsRequestId) renderChatgptDiagnostics(data);
+    } catch (error) {
+      if (requestId === chatgptDiagnosticsRequestId) {
+        $("chatgptDebugSummary").innerHTML = '<div class="chatgpt-debug-error">' + escapeHtml(error.message) + '</div>';
+      }
+    } finally {
+      if (requestId === chatgptDiagnosticsRequestId) chatgptDiagnosticsRequestPromise = null;
+    }
+  })();
+  chatgptDiagnosticsRequestPromise = request;
+  return request;
+}
+
+function clearChatgptDiagnosticsView() {
+  // Invalidate any poll already in flight before clearing the visible panels.
+  chatgptDiagnosticsRequestId += 1;
+  chatgptDiagnosticsRequestPromise = null;
+  $("chatgptDebugOperations").innerHTML = '<div class="empty-state">No detailed operation yet. Run an instruction to populate each stage.</div>';
+  $("chatgptDebugSummary").innerHTML = '<div class="empty-state">Diagnostics cleared.</div>';
+  $("chatgptDebugProbe").innerHTML = '<div class="empty-state">No DOM probe captured yet.</div>';
+  $("chatgptDebugEvents").innerHTML = '<div class="empty-state">No diagnostic events yet.</div>';
+  $("chatgptDebugUpdated").textContent = "Cleared just now";
 }
 
 async function refreshHistory() {
@@ -1166,12 +1188,15 @@ $("clearChatgptDebugBtn").addEventListener("click", async () => {
   const button = $("clearChatgptDebugBtn");
   if (!confirm("Clear the ChatGPT debug traces? The AUDIT TRAIL, task queue and saved responses will be preserved.")) return;
   button.disabled = true;
+  clearChatgptDiagnosticsView();
   try {
     const result = await api("/api/diagnostics/chatgpt/clear", {});
-    await refreshChatgptDiagnostics();
+    // Force a fresh read even if the automatic polling request was already running.
+    await refreshChatgptDiagnostics({ force: true });
     setNotice(result.message || "ChatGPT debug traces cleared. The AUDIT TRAIL was preserved.", "success");
   } catch (error) {
     setNotice(error.message || "Unable to clear ChatGPT debug traces.", "error");
+    await refreshChatgptDiagnostics({ force: true });
   } finally {
     button.disabled = false;
   }
