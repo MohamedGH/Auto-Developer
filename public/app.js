@@ -1112,6 +1112,20 @@ $("pushFixesBtn").addEventListener("click", async () => {
 
 $("refreshBtn").addEventListener("click", refreshHistory);
 $("refreshChatgptDebugBtn").addEventListener("click", refreshChatgptDiagnostics);
+$("clearChatgptDebugBtn").addEventListener("click", async () => {
+  const button = $("clearChatgptDebugBtn");
+  if (!confirm("Clear the ChatGPT debug traces? The AUDIT TRAIL, task queue and saved responses will be preserved.")) return;
+  button.disabled = true;
+  try {
+    const result = await api("/api/diagnostics/chatgpt/clear", {});
+    await refreshChatgptDiagnostics();
+    setNotice(result.message || "ChatGPT debug traces cleared. The AUDIT TRAIL was preserved.", "success");
+  } catch (error) {
+    setNotice(error.message || "Unable to clear ChatGPT debug traces.", "error");
+  } finally {
+    button.disabled = false;
+  }
+});
 $("clearHistoryBtn").addEventListener("click", async () => {
   if (!confirm("Clear the entire AUDIT TRAIL history? This cannot be undone.")) return;
   const button = $("clearHistoryBtn");
