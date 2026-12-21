@@ -1188,17 +1188,23 @@ $("clearChatgptDebugBtn").addEventListener("click", async () => {
   const button = $("clearChatgptDebugBtn");
   if (!confirm("Clear the ChatGPT debug traces? The AUDIT TRAIL, task queue and saved responses will be preserved.")) return;
   button.disabled = true;
-  clearChatgptDiagnosticsView();
+  const originalLabel = button.textContent;
+  button.textContent = "Clearing…";
   try {
     const result = await api("/api/diagnostics/chatgpt/clear", {});
-    // Force a fresh read even if the automatic polling request was already running.
-    await refreshChatgptDiagnostics({ force: true });
+    // Invalidate in-flight polls only after the server confirms the durable clear.
+    // Do not immediately fetch the old snapshot again: the next normal poll will
+    // show only diagnostics generated after this clear action.
+    clearChatgptDiagnosticsView();
     setNotice(result.message || "ChatGPT debug traces cleared. The AUDIT TRAIL was preserved.", "success");
+    $("chatgptDebugUpdated").textContent = "Cleared " + new Date(result.clearedAt || Date.now()).toLocaleTimeString() +
+      " · " + Number(result.removedCount || 0) + " records removed";
   } catch (error) {
     setNotice(error.message || "Unable to clear ChatGPT debug traces.", "error");
     await refreshChatgptDiagnostics({ force: true });
   } finally {
     button.disabled = false;
+    button.textContent = originalLabel;
   }
 });
 $("clearHistoryBtn").addEventListener("click", async () => {

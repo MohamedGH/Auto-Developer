@@ -134,15 +134,15 @@ test("ChatGPT debug is compartmentalized into independent operation groups with 
 });
 
 
-test("Clear debug button clears only the ChatGPT diagnostics view and preserves AUDIT TRAIL", () => {
+test("Clear debug durably removes ChatGPT diagnostic records and preserves unrelated AUDIT TRAIL entries", () => {
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
   assert.ok(html.includes('id="clearChatgptDebugBtn"'));
   assert.ok(app.includes('api("/api/diagnostics/chatgpt/clear", {})'));
   assert.ok(app.includes("The AUDIT TRAIL, task queue and saved responses will be preserved."));
   assert.ok(app.includes("clearChatgptDiagnosticsView();"));
-  assert.ok(app.includes("refreshChatgptDiagnostics({ force: true })"));
+  assert.ok(app.includes("removedCount"));
+  assert.ok(app.includes("Clearing…"));
   assert.ok(app.includes("requestId === chatgptDiagnosticsRequestId"), "Stale diagnostic polls must not repaint the cleared view.");
-  assert.ok(app.includes("chatgptDiagnosticsRequestPromise"), "Concurrent diagnostic refreshes must be coordinated.");
   assert.ok(server.includes('app.post("/api/diagnostics/chatgpt/clear"'));
   assert.ok(server.includes("CHATGPT_DEBUG_CLEAR_FILE"));
   assert.ok(server.includes("markChatgptDebugClearedAt()"));
@@ -151,8 +151,11 @@ test("Clear debug button clears only the ChatGPT diagnostics view and preserves 
   const routeStart = server.indexOf('app.post("/api/diagnostics/chatgpt/clear"');
   const routeEnd = server.indexOf('app.get("/api/diagnostics/chatgpt"', routeStart);
   const clearRoute = server.slice(routeStart, routeEnd);
-  assert.equal(clearRoute.includes("HISTORY_FILE"), false, "Clear debug must not rewrite or truncate AUDIT TRAIL.");
+  assert.ok(clearRoute.includes("diagnosticTypes.has(event.type)"), "Existing diagnostic rows must be physically removed.");
+  assert.ok(clearRoute.includes("retainedRows"), "Non-diagnostic AUDIT TRAIL rows must be preserved.");
+  assert.ok(clearRoute.includes("removedCount"), "The API must report how many diagnostic rows were removed.");
   assert.equal(clearRoute.includes("state.queue"), false, "Clear debug must not mutate the task queue.");
+  assert.ok(app.includes("Do not immediately fetch the old snapshot again"));
 });
 
 

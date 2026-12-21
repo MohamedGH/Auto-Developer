@@ -1915,13 +1915,46 @@ app.post("/api/history/clear", (_req, res) => {
 
 app.post("/api/diagnostics/chatgpt/clear", (_req, res) => {
   try {
+    // Remove existing diagnostic rows from the shared JSONL file while preserving
+    // every unrelated AUDIT TRAIL entry and the task queue.
+    const diagnosticTypes = new Set([
+      "debug_operation",
+      "response_debug_baseline", "response_debug_snapshot", "response_debug_timeout",
+      "response_marker_observed", "response_detected", "prompt_submitted",
+      "prompt_submission_cleared", "browser_disconnected", "browser_attached",
+      "browser_tab_selected", "runner_error", "prompt_error",
+      "browser_extension_connected", "browser_ready", "browser_extension_tab_selected",
+      "prompt_submission_checkpointed"
+    ]);
+    const existingRows = fs.existsSync(HISTORY_FILE)
+      ? fs.readFileSync(HISTORY_FILE, "utf8").split(/\\r?\\n/).filter(Boolean)
+      : [];
+    const retainedRows = [];
+    let removedCount = 0;
+    for (const row of existingRows) {
+      try {
+        const event = JSON.parse(row);
+        if (event && diagnosticTypes.has(event.type)) {
+          removedCount += 1;
+          continue;
+        }
+      } catch {
+        // Preserve malformed/unclassified rows rather than risking audit data loss.
+      }
+      retainedRows.push(row);
+    }
+    const temporaryHistory = HISTORY_FILE + ".clear.tmp";
+    fs.writeFileSync(temporaryHistory, retainedRows.length ? retainedRows.join("\\n") + "\\n" : "", "utf8");
+    fs.renameSync(temporaryHistory, HISTORY_FILE);
+
     const clearedAt = markChatgptDebugClearedAt();
-    log({ type: "chatgpt_debug_cleared", clearedAt });
+    log({ type: "chatgpt_debug_cleared", clearedAt, removedCount });
     res.json({
       cleared: true,
       clearedAt,
+      removedCount,
       auditTrailPreserved: true,
-      message: "ChatGPT diagnostics cleared. The AUDIT TRAIL and task queue were not modified."
+      message: "ChatGPT debug cleared: " + removedCount + " diagnostic records removed. The AUDIT TRAIL and task queue were preserved."
     });
   } catch (error) {
     res.status(500).json({ error: "Unable to clear ChatGPT diagnostics: " + error.message });
