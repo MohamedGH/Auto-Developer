@@ -1013,7 +1013,8 @@ $("clearHistoryBtn").addEventListener("click", async () => {
 });
 refreshState().then(refreshHistory).then(refreshChatgptDiagnostics);
 setInterval(refreshState, 1600);
-setInterval(refreshHistory, 8000);\nsetInterval(refreshChatgptDiagnostics, 2200);
+setInterval(refreshHistory, 8000);
+setInterval(refreshChatgptDiagnostics, 2200);
 window.addEventListener("error", event => {
   const message = event && event.message ? event.message : "Erreur JavaScript inconnue.";
   setNotice("Erreur de l'interface : " + message + ". Actualisez la page si le problème persiste.", "error");

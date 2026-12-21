@@ -79,3 +79,8 @@ test("ChatGPT live diagnostics UI exposes marker, DOM polling, browser and recov
   assert.ok(automation.includes("markerFound: Boolean(markerMatch)"));
   assert.ok(automation.includes("candidateLengths:"));
 });
+
+
+test("dashboard bootstrap never contains escaped newline text between JavaScript statements", () => {
+  assert.equal(app.includes("\\nsetInterval("), false, "A literal \\n in app.js breaks parsing and prevents all dashboard controls from initializing.");
+});

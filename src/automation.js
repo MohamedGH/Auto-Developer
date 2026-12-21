@@ -565,38 +565,10 @@ class AutomationRunner {
       }
       previousText = text;
 
-      let markerMatch = null;
       if (completionMarker) {
-        markerMatch = newResponse
+        const markerMatch = newResponse
           ? findCompletionInCandidates(snapshot.markerTexts || [text], completionMarker)
           : null;
-        const debugNow = Date.now();
-        if (debugNow - (this.lastResponseDebugAt || 0) >= 2000) {
-          this.lastResponseDebugAt = debugNow;
-          this.log({
-            type: "response_debug_snapshot",
-            elapsedMs: debugNow - responseStartedAt,
-            completionMarker,
-            markerExpected: true,
-            markerFound: Boolean(markerMatch),
-            markerCandidateSource: markerMatch && markerMatch.candidateSource || null,
-            markerCandidateIndex: markerMatch && markerMatch.candidateIndex,
-            markerTrailingTextLength: markerMatch ? markerMatch.trailingTextLength : null,
-            markerStableChecks,
-            stableChecks,
-            generating,
-            generationIndicatorObserved: observedGeneration,
-            newResponse,
-            assistantMessageCount: snapshot.count,
-            assistantMessageId: snapshot.id,
-            responseTextLength: text.length,
-            candidateCount: (snapshot.markerTexts || []).length,
-            candidateLengths: (snapshot.markerTexts || []).map(candidate => ({ source: candidate.source, length: candidate.text.length })),
-            browserReady: this.browserReady,
-            browserConnected: Boolean(this.browser && this.browser.isConnected && this.browser.isConnected()),
-            pageUrl: this.page && !this.page.isClosed() ? this.page.url() : null
-          });
-        }
         if (markerMatch) {
           if (markerMatch.response === previousMarkerResponse) markerStableChecks += 1;
           else markerStableChecks = 1;
@@ -653,19 +625,8 @@ class AutomationRunner {
       await this.wait(cfg.stableIntervalMs);
     }
 
-    this.log({
-      type: "response_debug_timeout",
-      completionMarker,
-      elapsedMs: Date.now() - responseStartedAt,
-      markerStableChecks,
-      stableChecks,
-      generationIndicatorObserved: observedGeneration,
-      browserReady: this.browserReady,
-      browserConnected: Boolean(this.browser && this.browser.isConnected && this.browser.isConnected()),
-      pageUrl: this.page && !this.page.isClosed() ? this.page.url() : null
-    });
     throw new Error(completionMarker
-      ? "Timed out waiting for ChatGPT completion marker " + completionMarker + ". The response was not accepted as complete; inspect the ChatGPT Debug panel and conversation before retrying."
+      ? "Timed out waiting for ChatGPT completion marker " + completionMarker + ". The response was not accepted as complete; inspect the conversation before retrying."
       : "Timed out waiting for ChatGPT to finish. Inspect the browser before retrying; the prompt may already have been submitted.");
   }
 
