@@ -494,10 +494,10 @@ class AutomationRunner {
 
   async sendPromptInternal(prompt, onAccepted = null, completionMarker = createCompletionMarker()) {
     await this.checkpoint();
-    const input = await this.findComposer();
+    const input = await this.traceOperation("composer", "locate_composer_before_send", "Localisation du champ avant envoi", () => this.findComposer(), { purpose: "send_prompt" });
     if (!input) throw new Error("The ChatGPT composer is no longer available.");
 
-    const previousUserCount = await this.userMessageCount();
+    const previousUserCount = await this.traceOperation("submission", "capture_pre_send_state", "Capture de l’état avant envoi", () => this.userMessageCount(), {});
     const submittedPrompt = buildPromptWithCompletionMarker(prompt, completionMarker);
     await this.traceOperation("submission", "fill_composer", "Remplissage du champ de saisie", async () => {
       await input.fill(submittedPrompt);
@@ -970,10 +970,11 @@ class AutomationRunner {
         try {
           let response = item.response || "";
           if (wasInterrupted && resumeAction === "continue_response") {
+            await this.traceOperation("recovery", "reuse_saved_response", "Réutilisation de la réponse déjà enregistrée", async () => item.response || "", { phase: item.execution.phase, savedResponseLength: String(item.response || "").length });
             this.log({ type: "feature_resume_response_reused", itemId: item.id, phase: item.execution.phase });
           } else if (wasInterrupted && resumeAction === "recover_response") {
             this.reportProgress("resume_chatgpt_response", "Prompt déjà envoyé : récupération de la réponse sans nouvel envoi.");
-            response = await this.waitForCompletion(item.execution.baseline, item.execution.completionMarker || null);
+            response = await this.traceOperation("recovery", "resume_existing_prompt", "Reprise de la réponse sans renvoyer le prompt", () => this.waitForCompletion(item.execution.baseline, item.execution.completionMarker || null), { promptAlreadySubmitted: true, submissionPhase: item.execution.phase, markerExpected: Boolean(item.execution.completionMarker) });
             item.response = response;
             item.execution.phase = "response_received";
             item.execution.responseReceivedAt = new Date().toISOString();
@@ -982,7 +983,7 @@ class AutomationRunner {
             this.persist();
           } else if (wasInterrupted && resumeAction === "recover_ci_repair_response") {
             this.reportProgress("resume_ci_repair_response", "Correctif CI déjà envoyé : récupération de sa réponse sans renvoyer le prompt.");
-            const repairResponse = await this.waitForCompletion(item.execution.ciRepairBaseline, item.execution.ciRepairCompletionMarker || null);
+            const repairResponse = await this.traceOperation("recovery", "resume_ci_repair", "Reprise de la réponse du correctif CI", () => this.waitForCompletion(item.execution.ciRepairBaseline, item.execution.ciRepairCompletionMarker || null), { promptAlreadySubmitted: true, markerExpected: Boolean(item.execution.ciRepairCompletionMarker) });
             item.execution.ciRepairResponse = String(repairResponse || "").slice(0, 40000);
             item.execution.phase = "ci_repair_response_received";
             item.execution.ciRepairResponseReceivedAt = new Date().toISOString();
