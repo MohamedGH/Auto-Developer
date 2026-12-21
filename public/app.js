@@ -623,6 +623,25 @@ function renderChatgptOperationGroups(events) {
   return overview + content + otherMarkup;
 }
 
+async function copyDebugText(text) {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.style.position = "fixed";
+  textarea.style.opacity = "0";
+  textarea.style.pointerEvents = "none";
+  document.body.appendChild(textarea);
+  textarea.select();
+  let copied = false;
+  try { copied = document.execCommand("copy"); }
+  finally { textarea.remove(); }
+  if (!copied) throw new Error("Clipboard access was denied by the browser. Allow clipboard access for the local Auto Developer page and retry.");
+}
+
 let chatgptDiagnosticsBusy = false;
 
 function renderChatgptDiagnostics(data) {
@@ -1112,6 +1131,34 @@ $("pushFixesBtn").addEventListener("click", async () => {
 
 $("refreshBtn").addEventListener("click", refreshHistory);
 $("refreshChatgptDebugBtn").addEventListener("click", refreshChatgptDiagnostics);
+$("copyChatgptDebugBtn").addEventListener("click", async () => {
+  const button = $("copyChatgptDebugBtn");
+  const originalLabel = button.textContent;
+  button.disabled = true;
+  button.textContent = "Copying…";
+  try {
+    const data = await api("/api/diagnostics/chatgpt?full=1");
+    const report = {
+      application: "Auto Developer",
+      reportType: "ChatGPT full diagnostics",
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      scope: "ChatGPT diagnostics since the last Clear debug action",
+      excludes: ["AUDIT TRAIL", "prompt contents", "cookies", "browser credentials"],
+      source: "GET /api/diagnostics/chatgpt?full=1",
+      data
+    };
+    const output = JSON.stringify(report, null, 2);
+    await copyDebugText(output);
+    button.textContent = "Copied";
+    setNotice("Full ChatGPT debug copied: " + (data.operationCount || 0) + " operations and " + (data.diagnosticEventCount || 0) + " diagnostic events.", "success");
+  } catch (error) {
+    setNotice(error.message || "Unable to copy full ChatGPT debug.", "error");
+  } finally {
+    button.disabled = false;
+    window.setTimeout(() => { button.textContent = originalLabel; }, 1800);
+  }
+});
 $("clearChatgptDebugBtn").addEventListener("click", async () => {
   const button = $("clearChatgptDebugBtn");
   if (!confirm("Clear the ChatGPT debug traces? The AUDIT TRAIL, task queue and saved responses will be preserved.")) return;
