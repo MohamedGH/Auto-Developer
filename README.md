@@ -288,3 +288,12 @@ Une expiration de commande peut déclencher une nouvelle tentative dans la limit
 Chaque tâche Feature Development est considérée terminée uniquement après vérification stable des workflows GitHub déclenchés par son commit sur `main`. Si un workflow échoue, Auto Developer demande à ChatGPT d'inspecter les jobs et leurs logs, de corriger directement le dépôt, de pousser un nouveau commit, puis vérifie à nouveau ce nouveau SHA. Trois correctifs automatiques au maximum sont autorisés par tâche ; un échec persistant bloque la file avant la fonctionnalité suivante.
 
 Les étapes de cette boucle sont persistées : commit contrôlé, numéro de tentative, baseline de conversation, confirmation d'envoi du prompt, réponse de réparation reçue, nouveau reçu de push et commit à revérifier. Après redémarrage, une réponse déjà envoyée est récupérée à partir de sa baseline ; un correctif déjà poussé est revalidé sur son SHA exact. Un état de soumission ambigu est bloqué pour contrôle manuel plutôt que de risquer un prompt ou un push en double. L'historique CI de chaque tâche conserve les commits en échec, les correctifs poussés et le résultat final.
+
+
+## Exécution parallèle sur plusieurs conversations ChatGPT (v1.25.0)
+
+Connectez le navigateur via Playwright Extension ou CDP, détectez les conversations ChatGPT ouvertes, chargez une file générale de prompts, puis sélectionnez de 2 à 8 onglets distincts dans **Multi-chat execution**. Auto Developer répartit les prompts en round-robin entre les conversations. Chaque onglet dispose de son propre worker, de son index de progression, de ses checkpoints et de ses réponses ; les commandes restent séquentielles dans un même onglet et s'exécutent en parallèle entre onglets.
+
+Le tableau de bord affiche séparément chaque conversation et le nombre de commandes terminées. Pause, reprise et arrêt agissent sur tous les workers. Les réponses et statuts sont recopiés dans la file principale et sauvegardés.
+
+Après un redémarrage, chaque worker est marqué comme interrompu. Après reconnexion au même navigateur, **Resume interrupted conversations** retrouve chaque onglet par son URL de conversation, puis réconcilie les checkpoints avant de continuer. Un prompt déjà soumis n'est pas renvoyé ; une soumission ambiguë reste bloquée pour vérification manuelle. Les tâches Feature Development et les pipelines spécialisés ne sont pas distribués en parallèle, afin d'éviter le partage concurrent d'un même dépôt ou d'un même contexte d'analyse.

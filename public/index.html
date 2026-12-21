@@ -74,6 +74,27 @@
       <p class="browser-attach-help"><strong>Advanced alternative:</strong> the debugging endpoint below requires Chrome/Edge to start with <code>--remote-debugging-port</code> and a dedicated <code>--user-data-dir</code>. The extension option above works with your normal open browser profile.</p>
     </section>
 
+    <section class="panel parallel-execution-panel" id="parallelExecutionPanel">
+      <div class="section-head">
+        <div>
+          <div class="eyebrow">MULTI-CHAT EXECUTION</div>
+          <h2>Run one prompt queue across several ChatGPT conversations</h2>
+          <p>Load the queue below, select at least two distinct ChatGPT tabs, then start. Prompts are distributed between chats; each chat keeps its own ordered sequence and answers.</p>
+        </div>
+        <span class="analysis-badge">2–8 chats</span>
+      </div>
+      <label for="parallelTabsSelect">Conversations used simultaneously
+        <select id="parallelTabsSelect" multiple size="6" disabled><option value="">Connect a browser or detect ChatGPT tabs first</option></select>
+      </label>
+      <div class="parallel-actions">
+        <button class="primary" id="startParallelBtn" disabled>Start in parallel</button>
+        <button class="secondary" id="resumeParallelBtn" hidden disabled>Resume interrupted conversations</button>
+      </div>
+      <div id="parallelRunSummary" class="parallel-run-summary"><div class="empty-state">No parallel execution yet. Load a prompt queue and select multiple ChatGPT conversations.</div></div>
+      <p class="browser-attach-help">Maximum 8 simultaneous conversations. Each tab processes its assigned prompts sequentially. Feature Development, repair pipelines and GitHub push operations remain in their dedicated workflow.</p>
+    </section>
+
+
 
     <section class="panel feature-manager-panel" id="featureManagerPanel">
       <div class="section-head">

@@ -578,7 +578,7 @@ class AutomationRunner {
         const item = this.state.queue[i];
         if (item.status === "completed") continue;
         const wasInterrupted = item.status === "interrupted";
-        const resumeAction = wasInterrupted && ["feature", "feature_plan"].includes(item.kind)
+        const resumeAction = wasInterrupted && ["feature", "feature_plan", "parallel"].includes(item.kind)
           ? getFeatureResumeAction(item)
           : "submit";
         if (wasInterrupted && resumeAction === "manual_review") {

@@ -1,0 +1,84 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, recoverParallelRun } = require("./parallel-execution");
+
+function tabs(count = 2) {
+  return Array.from({ length: count }, (_value, index) => ({
+    contextIndex: 0, pageIndex: index, title: "ChatGPT " + (index + 1),
+    url: "https://chatgpt.com/c/conversation-" + (index + 1)
+  }));
+}
+function queue(count = 5) {
+  return Array.from({ length: count }, (_value, index) => ({
+    id: "prompt-" + (index + 1), index, text: "Instruction " + (index + 1),
+    status: "pending", response: "", error: null, attempts: 0
+  }));
+}
+
+test("accepts two to eight distinct ChatGPT tabs", () => {
+  assert.equal(normalizeParallelTabs(tabs(2)).length, 2);
+  assert.equal(normalizeParallelTabs(tabs(MAX_PARALLEL_WORKERS)).length, MAX_PARALLEL_WORKERS);
+  assert.throws(() => normalizeParallelTabs(tabs(1)), /au moins deux conversations/i);
+  assert.throws(() => normalizeParallelTabs(tabs(MAX_PARALLEL_WORKERS + 1)), /limite est de 8/i);
+});
+test("rejects duplicate tab indexes, duplicate conversations and non-ChatGPT pages", () => {
+  const duplicateIndex = tabs(); duplicateIndex[1].pageIndex = duplicateIndex[0].pageIndex;
+  assert.throws(() => normalizeParallelTabs(duplicateIndex), /plusieurs fois/i);
+  const duplicateUrl = tabs(); duplicateUrl[1].url = duplicateUrl[0].url;
+  assert.throws(() => normalizeParallelTabs(duplicateUrl), /conversation.*plusieurs onglets/i);
+  const unrelated = tabs(); unrelated[1].url = "https://example.com";
+  assert.throws(() => normalizeParallelTabs(unrelated), /n'est pas une conversation ChatGPT/i);
+});
+test("distributes each queued prompt to exactly one worker in a balanced round-robin", () => {
+  const run = createParallelRun({ queue: queue(7), tabs: tabs(3), runId: "run-1", now: "2026-12-21T08:00:00.000Z" });
+  assert.equal(run.status, "starting");
+  assert.equal(run.concurrency, 3);
+  assert.deepEqual(run.workers.map(worker => worker.itemIds.length), [3, 2, 2]);
+  assert.deepEqual(run.workers.map(worker => worker.itemIds), [
+    ["prompt-1", "prompt-4", "prompt-7"], ["prompt-2", "prompt-5"], ["prompt-3", "prompt-6"]
+  ]);
+  assert.equal(new Set(run.workers.flatMap(worker => worker.itemIds)).size, 7);
+  assert.equal(run.promptCount, 7);
+});
+test("skips already completed items and refuses failed, active or specialized tasks", () => {
+  const prompts = queue(3); prompts[0].status = "completed";
+  const run = createParallelRun({ queue: prompts, tabs: tabs(2) });
+  assert.equal(run.promptCount, 2);
+  assert.deepEqual(run.workers.flatMap(worker => worker.itemIds).sort(), ["prompt-2", "prompt-3"]);
+  const failed = queue(2); failed[1].status = "error";
+  assert.throws(() => createParallelRun({ queue: failed, tabs: tabs(2) }), /n'est pas en attente/i);
+  const specialized = queue(2); specialized[1].kind = "feature";
+  assert.throws(() => createParallelRun({ queue: specialized, tabs: tabs(2) }), /file générale de prompts/i);
+});
+test("requires enough pending prompts for each selected conversation", () => {
+  assert.throws(() => createParallelRun({ queue: queue(1), tabs: tabs(2) }), /au moins deux commandes/i);
+  assert.throws(() => createParallelRun({ queue: queue(2), tabs: tabs(3) }), /au maximum 2 conversations/i);
+});
+test("recovers every active worker independently and preserves completed responses", () => {
+  const prompts = queue(4);
+  prompts[0].status = "completed"; prompts[0].response = "Réponse déjà sauvegardée.";
+  prompts[1].status = "running"; prompts[2].status = "running";
+  prompts[2].execution = { phase: "submitted", baseline: { count: 2, text: "before" } };
+  const run = { id: "run-2", status: "running", workers: [
+    { id: "worker-1", status: "running", itemIds: ["prompt-1", "prompt-2"], currentIndex: 1 },
+    { id: "worker-2", status: "running", itemIds: ["prompt-3", "prompt-4"], currentIndex: 0 }
+  ] };
+  const result = recoverParallelRun(run, prompts, "2026-12-21T09:00:00.000Z");
+  assert.equal(result.status, "interrupted");
+  assert.deepEqual(result.recoveredWorkers, ["worker-1", "worker-2"]);
+  assert.equal(prompts[0].status, "completed");
+  assert.equal(prompts[0].response, "Réponse déjà sauvegardée.");
+  assert.equal(prompts[1].status, "interrupted");
+  assert.equal(prompts[1].execution.phase, "prepared");
+  assert.equal(prompts[2].status, "interrupted");
+  assert.equal(prompts[2].execution.phase, "submitted");
+  assert.equal(run.workers[0].currentIndex, 1);
+  assert.equal(run.workers[1].currentIndex, 0);
+});
+test("does not recover completed, failed or idle parallel runs", () => {
+  const queueItems = queue(2);
+  assert.equal(recoverParallelRun({ status: "completed", workers: [] }, queueItems), null);
+  assert.equal(recoverParallelRun({ status: "error", workers: [] }, queueItems), null);
+  assert.equal(recoverParallelRun({ status: "idle", workers: [] }, queueItems), null);
+});

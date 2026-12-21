@@ -28,3 +28,13 @@ test("dashboard reports fetch timeouts and unhandled interface errors", () => {
   assert.ok(app.includes('window.addEventListener("error"'));
   assert.ok(app.includes('window.addEventListener("unhandledrejection"'));
 });
+
+
+test("dashboard exposes multi-chat selection, parallel start, worker monitoring and safe resume", () => {
+  for (const id of ["parallelTabsSelect", "startParallelBtn", "resumeParallelBtn", "parallelRunSummary"]) {
+    assert.ok(html.includes('id="' + id + '"'), "Missing parallel dashboard element: " + id);
+  }
+  assert.ok(app.includes('api("/api/parallel/start"'));
+  assert.ok(app.includes('api("/api/parallel/resume"'));
+  assert.ok(app.includes("function renderParallelRun(run)"));
+});
