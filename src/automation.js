@@ -487,9 +487,40 @@ class AutomationRunner {
   }
 
   async assistantSnapshot() {
-    const messages = this.page.locator('[data-message-author-role="assistant"]');
-    const count = await messages.count();
-    const last = count ? messages.nth(count - 1) : this.page.locator(".markdown").last();
+    const roleSelector = '[data-message-author-role="assistant"]';
+    const messages = this.page.locator(roleSelector);
+    const count = await messages.count().catch(() => 0);
+    const selectorCounts = {};
+    const fallbackSelectors = [
+      '[data-testid^="conversation-turn-"] .markdown',
+      '[data-testid^="conversation-turn-"] .prose',
+      '[data-testid^="conversation-turn-"] [data-testid="message-content"]',
+      ".markdown",
+      ".prose",
+      '[data-testid="message-content"]',
+      "[data-message-content]"
+    ];
+    for (const selector of [roleSelector, '[data-testid^="conversation-turn-"]', ...fallbackSelectors]) {
+      selectorCounts[selector] = await this.page.locator(selector).count().catch(() => 0);
+    }
+
+    let last = count ? messages.nth(count - 1) : null;
+    let messageId = null;
+    let elementId = null;
+    let selectedSource = count ? "assistant-role" : "fallback";
+    if (!last) {
+      // ChatGPT has changed its message markup several times. Prefer semantic
+      // assistant content selectors, then use the last markdown/prose block.
+      for (const selector of fallbackSelectors) {
+        const candidate = this.page.locator(selector).last();
+        if (await candidate.count().catch(() => 0) && await candidate.isVisible().catch(() => false)) {
+          last = candidate;
+          selectedSource = selector;
+          break;
+        }
+      }
+    }
+
     const markerTexts = [];
     const addTextCandidate = (source, text) => {
       const value = String(text || "").trim();
@@ -507,25 +538,26 @@ class AutomationRunner {
       }
     };
 
-    if (await last.count().catch(() => 0)) {
-      const messageId = await last.getAttribute("data-message-id").catch(() => null);
-      const elementId = await last.getAttribute("id").catch(() => null);
-      if (count) {
-        for (const selector of [".markdown", '[data-testid="message-content"]', "[data-message-content]"]) {
-          await collectText(last.locator(selector), selector);
-        }
+    if (last && await last.count().catch(() => 0)) {
+      messageId = await last.getAttribute("data-message-id").catch(() => null);
+      elementId = await last.getAttribute("id").catch(() => null);
+      for (const selector of [".markdown", ".prose", '[data-testid="message-content"]', "[data-message-content]"]) {
+        await collectText(last.locator(selector), selector);
       }
-      addTextCandidate("assistant.innerText", await last.innerText().catch(() => ""));
-      addTextCandidate("assistant.textContent", await last.evaluate(element => element.textContent || "").catch(() => ""));
-      return {
-        count,
-        id: messageId || elementId,
-        text: markerTexts[0] ? markerTexts[0].text : "",
-        markerTexts
-      };
+      addTextCandidate(selectedSource + ".innerText", await last.innerText().catch(() => ""));
+      addTextCandidate(selectedSource + ".textContent", await last.evaluate(element => element.textContent || "").catch(() => ""));
     }
-
-    return { count: 0, id: null, text: "", markerTexts: [] };
+    const mainTextLength = await this.page.locator("main").first().innerText().then(value => value.length).catch(() => 0);
+    return {
+      count,
+      id: messageId || elementId,
+      text: markerTexts[0] ? markerTexts[0].text : "",
+      markerTexts,
+      selectedSource,
+      selectorCounts,
+      mainTextLength,
+      pageTitle: await this.page.title().catch(() => "")
+    };
   }
 
   isNewResponse(snapshot, baseline) {
@@ -590,6 +622,10 @@ class AutomationRunner {
             assistantMessageCount: snapshot.count,
             assistantMessageId: snapshot.id,
             responseTextLength: text.length,
+            selectedDomSource: snapshot.selectedSource || null,
+            selectorCounts: snapshot.selectorCounts || {},
+            mainTextLength: snapshot.mainTextLength || 0,
+            pageTitle: snapshot.pageTitle || "",
             candidateCount: (snapshot.markerTexts || []).length,
             candidateLengths: (snapshot.markerTexts || []).map(candidate => ({ source: candidate.source, length: candidate.text.length })),
             browserReady: this.browserReady,

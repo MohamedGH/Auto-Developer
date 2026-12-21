@@ -89,3 +89,13 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
   assert.ok(html.includes('<script src="/app.js?v=3177115"></script>'));
 });
+
+
+test("assistant snapshot has semantic and resilient ChatGPT DOM fallbacks with selector diagnostics", () => {
+  const source = fs.readFileSync(path.join(root, "src", "automation.js"), "utf8");
+  assert.ok(source.includes('[data-testid^="conversation-turn-"] .markdown'));
+  assert.ok(source.includes('[data-testid^="conversation-turn-"] .prose'));
+  assert.ok(source.includes('selectorCounts[selector]'));
+  assert.ok(source.includes('selectedDomSource: snapshot.selectedSource'));
+  assert.ok(source.includes('mainTextLength: snapshot.mainTextLength'));
+});
