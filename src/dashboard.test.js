@@ -121,7 +121,7 @@ test("ChatGPT debug is compartmentalized into independent operation groups with 
     assert.ok(automation.includes('"'+step+'"'), "Missing operation trace: " + step);
   }
   assert.ok(automation.includes("async traceOperation("));
-  assert.ok(server.includes("const operations = parsedEvents.filter(event => event.type === \"debug_operation\")"));
+  assert.ok(server.includes("const allOperations = parsedEvents.filter(event => event.type === \"debug_operation\")"));
   assert.ok(server.includes("operationCount: operations.length"));
   assert.ok(html.includes('id="chatgptDebugOperations"'));
   for (const group of ["browser", "tab", "composer", "submission", "dom", "response", "recovery"]) {
