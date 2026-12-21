@@ -415,9 +415,13 @@
 
     <section class="panel chatgpt-debug-panel">
       <div class="section-head">
-        <div><div class="eyebrow">LIVE DIAGNOSTICS</div><h2>ChatGPT response debug</h2><p>Step-by-step trace: browser connection → selected tab → prompt → DOM probes → assistant response → marker validation.</p></div>
+        <div><div class="eyebrow">LIVE DIAGNOSTICS</div><h2>ChatGPT response debug</h2><p>Each operation is isolated by stage, with start/end time, duration, result, technical details and its own error.</p></div>
         <div class="section-actions"><span id="chatgptDebugUpdated" class="history-meta">Not refreshed yet</span><button class="secondary" id="refreshChatgptDebugBtn">Refresh debug</button></div>
       </div>
+      <details class="chatgpt-debug-events" open>
+        <summary>Detailed operations · grouped by stage</summary>
+        <div id="chatgptDebugOperations" class="chatgpt-debug-operations"><div class="empty-state">No detailed operation yet. Run an instruction to populate each stage.</div></div>
+      </details>
       <div id="chatgptDebugSummary" class="chatgpt-debug-summary"><div class="empty-state">Waiting for diagnostic data.</div></div>
       <details class="chatgpt-debug-events" open><summary>DOM probe details and errors</summary><div id="chatgptDebugProbe" class="chatgpt-debug-events-list"><div class="empty-state">No DOM probe captured yet.</div></div></details>
       <details class="chatgpt-debug-events" open>
@@ -439,6 +443,6 @@
     </footer>
   </main>
 
-  <script src="/app.js?v=dom-probe-1"></script>
+  <script src="/app.js?v=operation-groups-1"></script>
 </body>
 </html>
