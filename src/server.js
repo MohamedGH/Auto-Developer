@@ -2,7 +2,7 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
-const { AutomationRunner } = require("./automation");
+const { AutomationRunner, selectBrowserPage } = require("./automation");
 const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt } = require("./analysis");
 const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, verifyValidationWorkspaceIntegrity, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
 const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, extractGithubPushReceipt, attachGithubRemote } = require("./features");
@@ -15,6 +15,7 @@ const { isOperationBusy } = require("./operation-guard");
 const { recoverInterruptedOperationState } = require("./operation-recovery");
 const { diagnoseStalledOperation, getRecoveryBackoff } = require("./operation-watchdog");
 const { createValidationRecoveryState, getValidationRecoveryDelay, canRetryValidationRecovery, isSafelyResumableValidation } = require("./validation-recovery");
+const { normalizeParallelTabs, createParallelRun, recoverParallelRun } = require("./parallel-execution");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -51,6 +52,7 @@ function defaultState() {
     analysis: null,
     featureProject: null,
     featureRecovery: null,
+    parallelRun: null,
     activeOperation: null,
     settings: { ...DEFAULT_SETTINGS }
   };
@@ -163,15 +165,22 @@ function loadState() {
         loaded.featureProject.status = "checks_failed";
       }
     }
+    const parallelRecovery = recoverParallelRun(loaded.parallelRun, loaded.queue);
     loaded.completed = loaded.queue.filter(item => item.status === "completed").length;
     loaded.currentIndex = Math.max(0, Math.min(Number(loaded.currentIndex) || 0, loaded.queue.length));
-    const featureRecovery = !featureRepairInterrupted ? recoverFeatureQueue(loaded) : null;
+    const featureRecovery = !featureRepairInterrupted && !parallelRecovery ? recoverFeatureQueue(loaded) : null;
 
     if (featureRepairInterrupted) {
       loaded.status = "error";
       loaded.currentPrompt = null;
       loaded.lastError = "Feature Development repair was interrupted by a restart. Review the repair history before retrying.";
       loaded.finishedAt = new Date().toISOString();
+    } else if (parallelRecovery) {
+      loaded.status = "interrupted";
+      loaded.currentPrompt = null;
+      loaded.lastError = parallelRecovery.message;
+      loaded.finishedAt = new Date().toISOString();
+      loaded.recoveryNotices = [...(loaded.recoveryNotices || []), "Exécution multi-conversations interrompue : reconnectez le navigateur puis reprenez les conversations."].slice(-20);
     } else if (["running", "paused", "stopping"].includes(loaded.status)) {
       if (loaded.completed === loaded.queue.length && loaded.queue.length > 0) {
         loaded.status = "completed";
@@ -211,6 +220,7 @@ function loadState() {
 let state = loadState();
 let runner = null;
 let runnerPromise = null;
+let parallelRuntime = null;
 const sessionToken = crypto.randomBytes(32).toString("hex");
 
 function persist() {
@@ -2750,6 +2760,10 @@ async function shutdown(signal, exitCode = 0) {
   if (shutdownPromise) return shutdownPromise;
   shutdownPromise = (async () => {
     console.log("\\n" + signal + " received. Closing Auto Developer safely...");
+    if (parallelRuntime && Array.isArray(parallelRuntime.workers)) {
+      parallelRuntime.workers.forEach(worker => worker.stop());
+      if (state.parallelRun && ["running", "paused"].includes(state.parallelRun.status)) state.parallelRun.status = "stopping";
+    }
     if (runner) runner.stop();
 
     const activeTask = runnerPromise;
