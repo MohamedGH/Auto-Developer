@@ -379,6 +379,7 @@ function populateChatGptTabs(tabs, options = {}) {
     parallelSelect.disabled = true;
     $("connectBrowserTabBtn").disabled = true;
     setNotice("No ChatGPT tab was detected. Open a conversation on chatgpt.com and run detection again.", "warning");
+    updateParallelSelectionFeedback();
     return 0;
   }
   chatTabs.forEach((tab, index) => {
@@ -400,7 +401,37 @@ function populateChatGptTabs(tabs, options = {}) {
   }
   select.disabled = false;
   $("connectBrowserTabBtn").disabled = false;
+  updateParallelSelectionFeedback();
   return chatTabs.length;
+}
+
+function updateParallelSelectionFeedback() {
+  const select = $("parallelTabsSelect");
+  const feedback = $("parallelSelectionFeedback");
+  const startButton = $("startParallelBtn");
+  if (!select || !feedback || !startButton) return;
+  const selected = Array.from(select.selectedOptions).filter(option => option.value);
+  const queue = lastState && Array.isArray(lastState.queue) ? lastState.queue : [];
+  const pending = queue.filter(item => item.status === "pending").length;
+  const failed = queue.filter(item => ["error", "needs_review"].includes(item.status)).length;
+  const connected = lastState && ["ready", "selecting"].includes(lastState.browserStatus) &&
+    ["extension", "attached"].includes(lastState.browserMode);
+  const active = lastState && ["running", "paused", "stopping"].includes(lastState.status);
+  const interrupted = lastState && lastState.parallelRun && lastState.parallelRun.status === "interrupted";
+  let message = selected.length + " conversation(s) selected · " + pending + " prompt(s) pending.";
+  let ready = true;
+  if (selected.length < 2) { message += " Select at least 2 distinct conversations."; ready = false; }
+  else if (selected.length > 8) { message += " Maximum: 8 conversations."; ready = false; }
+  else if (selected.length > pending) { message += " Add at least one pending prompt per conversation."; ready = false; }
+  if (!connected) { message += " Connect the browser first."; ready = false; }
+  if (pending < 2) { message += " Load at least 2 pending prompts."; ready = false; }
+  if (failed) { message += " Resolve or reset " + failed + " failed task(s) first."; ready = false; }
+  if (active) { message += " Another execution is active."; ready = false; }
+  if (interrupted) { message += " Resume the interrupted run before starting a new one."; ready = false; }
+  if (ready) message += " Ready to start.";
+  feedback.textContent = message;
+  feedback.className = "parallel-feedback " + (ready ? "success" : "info");
+  startButton.disabled = !ready;
 }
 
 function renderParallelRun(run) {
@@ -492,10 +523,7 @@ function render(state) {
   renderQueue(queue);
   renderParallelRun(state.parallelRun);
   const parallelBrowserConnected = ["ready", "selecting"].includes(browserStatus) && ["extension", "attached"].includes(state.browserMode);
-  const selectedParallelTabs = Array.from($("parallelTabsSelect").selectedOptions);
-  $("startParallelBtn").disabled = active || !parallelBrowserConnected || selectedParallelTabs.length < 2 ||
-    queue.filter(item => item.status === "pending").length < 2 || failed > 0 ||
-    Boolean(state.parallelRun && state.parallelRun.status === "interrupted");
+  updateParallelSelectionFeedback();
   renderAnalysis(state.analysis);
   renderFixPipeline(state.analysis && state.analysis.patchPipeline, queue);
   renderFeatureProject(state.featureProject, queue);
@@ -889,17 +917,42 @@ $("closeBrowserBtn").addEventListener("click", async () => {
   }
 });
 
+$("parallelTabsSelect").addEventListener("change", updateParallelSelectionFeedback);
+
 $("startParallelBtn").addEventListener("click", async () => {
-  const tabs = Array.from($("parallelTabsSelect").selectedOptions).map(option => {
+  const tabs = Array.from($("parallelTabsSelect").selectedOptions).filter(option => option.value).map(option => {
     const [contextIndex, pageIndex] = option.value.split(":").map(Number);
     return { contextIndex, pageIndex };
   });
-  if (tabs.length < 2) { setNotice("Sélectionnez au moins deux conversations ChatGPT.", "warning"); return; }
+  if (tabs.length < 2) {
+    setNotice("Sélectionnez au moins deux conversations ChatGPT distinctes.", "warning");
+    updateParallelSelectionFeedback();
+    return;
+  }
   $("startParallelBtn").disabled = true;
+  const actionFeedback = $("parallelActionFeedback");
+  actionFeedback.textContent = "Starting parallel execution… Checking the selected tabs and distributing pending prompts.";
+  actionFeedback.className = "parallel-feedback info";
   try {
-    render(await api("/api/parallel/start", { tabs }));
-    setNotice("La file a été répartie entre les conversations sélectionnées. Chaque onglet traite ses commandes indépendamment.", "success");
-  } catch (error) { setNotice(error.message, "error"); refreshState(); }
+    const state = await api("/api/parallel/start", { tabs });
+    render(state);
+    const run = state.parallelRun;
+    const workers = run && Array.isArray(run.workers) ? run.workers : [];
+    const assignments = workers.map(worker =>
+      (worker.tab && worker.tab.title || worker.id) + ": " + (worker.itemIds || []).length + " prompt(s)"
+    );
+    actionFeedback.textContent = "Parallel execution started successfully · " + workers.length + " conversation(s) · " +
+      (run && run.promptCount || 0) + " prompt(s). " + assignments.join(" | ");
+    actionFeedback.className = "parallel-feedback success";
+    setNotice("Multi-Chat démarré : " + workers.length + " conversations exécutent leurs commandes en parallèle.", "success");
+  } catch (error) {
+    actionFeedback.textContent = "Start failed: " + error.message + " No parallel run was confirmed. Review the selection and queue, then try again.";
+    actionFeedback.className = "parallel-feedback error";
+    setNotice(error.message, "error");
+    refreshState();
+  } finally {
+    updateParallelSelectionFeedback();
+  }
 });
 
 $("resumeParallelBtn").addEventListener("click", async () => {
