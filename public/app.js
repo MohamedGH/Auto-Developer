@@ -555,6 +555,10 @@ function renderChatgptDiagnostics(data) {
     ["DOM source selected", latest && latest.selectedDomSource || "No assistant node selected"],
     ["Assistant selector counts", latest && latest.selectorCounts ? Object.entries(latest.selectorCounts).map(([selector, count]) => selector + ": " + count).join(" · ") : "—"],
     ["Main content length", latest ? String(latest.mainTextLength || 0) + " characters" : "—"],
+    ["Whole page text", latest ? String(latest.bodyTextLength || 0) + " characters" : "—"],
+    ["Composer text", latest ? String(latest.composerTextLength || 0) + " characters" : "—"],
+    ["Browser frames", latest && latest.frameCount !== null ? String(latest.frameCount) : "—"],
+    ["Snapshot duration", latest ? String(latest.snapshotDurationMs || 0) + " ms" : "—"],
     ["Page title", latest && latest.pageTitle || "—"],
     ["DOM candidates", latest ? (latest.candidateCount + " · " + (latest.candidateLengths || []).map(item => item.source + ": " + item.length).join(", ")) : "—"],
     ["ChatGPT tab", latest && latest.pageUrl || "No connected tab"],
@@ -567,6 +571,18 @@ function renderChatgptDiagnostics(data) {
     ).join("") + '</div>' +
     (data.lastError || task.error ? '<div class="chatgpt-debug-error"><b>Last error</b><p>' + escapeHtml(data.lastError || task.error) + '</p></div>' : '') +
     (latest && latest.markerFound ? '<div class="chatgpt-debug-ok">Marker detected in ' + escapeHtml(latest.markerCandidateSource || "DOM") + ' · trailing text: ' + escapeHtml(latest.markerTrailingTextLength) + ' · stable: ' + escapeHtml(latest.markerStableChecks) + '/2</div>' : '');
+  const probe = latest || (data.events || []).find(event => event.type === "response_debug_baseline") || null;
+  const probeRows = probe ? Object.entries(probe.selectorCounts || {}) : [];
+  const probeErrors = probe && probe.probeErrors || [];
+  $("chatgptDebugProbe").innerHTML = (probeRows.length
+    ? '<div class="chatgpt-probe-table">' + probeRows.map(([selector, count]) =>
+        '<div><code>' + escapeHtml(selector) + '</code><b>' + escapeHtml(count) + '</b></div>'
+      ).join("") + '</div>'
+    : '<div class="empty-state">No selector counts captured.</div>') +
+    (probeErrors.length
+      ? '<div class="chatgpt-debug-error"><b>Probe errors (' + probeErrors.length + ')</b>' +
+        probeErrors.map(item => '<p>' + escapeHtml(item.probe) + ' — ' + escapeHtml(item.error) + '</p>').join("") + '</div>'
+      : '<div class="chatgpt-debug-ok">No DOM probe errors recorded.</div>');
   const events = data.events || [];
   $("chatgptDebugEvents").innerHTML = events.length ? events.slice(0, 35).map(event => {
     const level = /timeout|error|disconnected/i.test(event.type || "") ? "error" :
@@ -579,6 +595,11 @@ function renderChatgptDiagnostics(data) {
       event.generating !== undefined ? "generating=" + event.generating : "",
       event.newResponse !== undefined ? "newResponse=" + event.newResponse : "",
       event.responseTextLength !== undefined ? "text=" + event.responseTextLength + " chars" : "",
+      event.bodyTextLength !== undefined ? "body=" + event.bodyTextLength + " chars" : "",
+      event.mainTextLength !== undefined ? "main=" + event.mainTextLength + " chars" : "",
+      event.snapshotDurationMs !== undefined ? "probe=" + event.snapshotDurationMs + " ms" : "",
+      event.selectedDomSource || "",
+      event.probeErrors && event.probeErrors.length ? "probeErrors=" + event.probeErrors.length : "",
       event.pageUrl || ""
     ].filter(Boolean).join(" · ");
     return '<article class="chatgpt-debug-event ' + level + '"><div><b>' + escapeHtml(event.type || "event") + '</b><time>' +
