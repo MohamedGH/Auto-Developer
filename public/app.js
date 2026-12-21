@@ -534,10 +534,100 @@ async function refreshState() {
   finally { stateRefreshBusy = false; }
 }
 
+function buildChatgptDebugOperations(events) {
+  const operations = new Map();
+  const samples = [];
+  for (const event of [...(events || [])].reverse()) {
+    if (!event || event.type !== "debug_operation") continue;
+    const id = event.operationId || (event.group + ":" + event.step + ":" + (event.at || Math.random()));
+    if (event.phase === "sampled") {
+      samples.push({
+        id, group: event.group || "other", step: event.step || "sample",
+        label: event.label || event.step || "Diagnostic", status: event.status || "sampled",
+        startedAt: event.at, endedAt: event.at, durationMs: event.durationMs || 0,
+        details: event.details || {}, error: event.error || null, sampled: true
+      });
+      continue;
+    }
+    const current = operations.get(id) || {
+      id, group: event.group || "other", step: event.step || "operation",
+      label: event.label || event.step || "Operation", status: "running",
+      startedAt: event.at, endedAt: null, durationMs: null, details: {}, error: null
+    };
+    if (event.phase === "started") {
+      current.startedAt = event.at || current.startedAt;
+      current.status = "running";
+      current.initialDetails = event.details || {};
+    } else {
+      current.endedAt = event.at || current.endedAt;
+      current.status = event.status || (event.phase === "failed" ? "failed" : "completed");
+      current.durationMs = Number.isFinite(event.durationMs) ? event.durationMs : current.durationMs;
+      current.details = event.details || current.initialDetails || {};
+      current.error = event.error || null;
+    }
+    operations.set(id, current);
+  }
+  return [...operations.values(), ...samples].sort((a, b) =>
+    new Date(b.startedAt || 0).getTime() - new Date(a.startedAt || 0).getTime()
+  );
+}
+
+function renderChatgptOperationGroups(events) {
+  const groups = [
+    ["browser", "1 · Connexion au navigateur"],
+    ["tab", "2 · Découverte et sélection de l’onglet"],
+    ["composer", "3 · Recherche du champ de saisie"],
+    ["submission", "4 · Préparation et envoi du prompt"],
+    ["dom", "5 · Lecture et extraction du DOM"],
+    ["response", "6 · Réponse, stabilité et marqueur"],
+    ["recovery", "7 · Reprise après interruption"]
+  ];
+  const operations = buildChatgptDebugOperations(events);
+  const failed = operations.filter(item => item.status === "failed").length;
+  const running = operations.filter(item => item.status === "running").length;
+  const overview = '<div class="chatgpt-operation-overview"><b>' + operations.length + ' opérations</b><span>' +
+    failed + ' en échec · ' + running + ' en cours</span></div>';
+  const content = groups.map(([key, title]) => {
+    const items = operations.filter(item => item.group === key);
+    const groupFailed = items.filter(item => item.status === "failed").length;
+    const groupRunning = items.filter(item => item.status === "running").length;
+    const rows = items.length ? items.slice(0, 40).map(item => {
+      const status = item.status || "unknown";
+      const time = item.startedAt ? new Date(item.startedAt).toLocaleTimeString() : "—";
+      const end = item.endedAt ? new Date(item.endedAt).toLocaleTimeString() : (status === "running" ? "en cours" : "—");
+      const duration = Number.isFinite(item.durationMs) ? item.durationMs + " ms" : "—";
+      const detail = Object.keys(item.details || {}).length
+        ? '<pre>' + escapeHtml(JSON.stringify(item.details, null, 2)) + '</pre>'
+        : '<p class="chatgpt-operation-empty">Aucun détail technique retourné.</p>';
+      return '<details class="chatgpt-operation-item ' + (status === "failed" ? "failed" : status === "running" ? "running" : "") + '"' +
+        (status === "failed" || status === "running" ? " open" : "") + '><summary><span class="chatgpt-operation-name">' +
+        escapeHtml(item.label) + '</span><span class="chatgpt-operation-status ' + escapeHtml(status) + '">' +
+        escapeHtml(status) + '</span><small>' + escapeHtml(duration) + '</small></summary>' +
+        '<div class="chatgpt-operation-meta"><span>Début : ' + escapeHtml(time) + '</span><span>Fin : ' +
+        escapeHtml(end) + '</span><span>Durée : ' + escapeHtml(duration) + '</span><span>Étape : ' +
+        escapeHtml(item.step) + '</span></div>' + detail +
+        (item.error ? '<div class="chatgpt-debug-error"><b>Erreur de cette opération</b><p>' + escapeHtml(item.error) + '</p></div>' : '') +
+        '</details>';
+    }).join("") : '<div class="chatgpt-operation-empty">Pas encore exécutée dans cette session.</div>';
+    return '<details class="chatgpt-operation-group" ' + (groupFailed || groupRunning ? "open" : "") +
+      '><summary><b>' + escapeHtml(title) + '</b><span>' + items.length + ' · ' + groupFailed +
+      ' échec(s) · ' + groupRunning + ' en cours</span></summary><div class="chatgpt-operation-list">' + rows + '</div></details>';
+  }).join("");
+  const other = operations.filter(item => !groups.some(([key]) => key === item.group));
+  const otherMarkup = other.length ? '<details class="chatgpt-operation-group"><summary><b>Autres opérations</b><span>' +
+    other.length + '</span></summary><div class="chatgpt-operation-list">' + other.slice(0, 30).map(item =>
+      '<details class="chatgpt-operation-item"><summary><span class="chatgpt-operation-name">' +
+      escapeHtml(item.label) + '</span><span class="chatgpt-operation-status ' + escapeHtml(item.status) + '">' +
+      escapeHtml(item.status) + '</span></summary><pre>' + escapeHtml(JSON.stringify(item.details || {}, null, 2)) +
+      '</pre></details>').join("") + '</div></details>' : "";
+  return overview + content + otherMarkup;
+}
+
 let chatgptDiagnosticsBusy = false;
 
 function renderChatgptDiagnostics(data) {
   const task = data.task || {};
+  $("chatgptDebugOperations").innerHTML = renderChatgptOperationGroups(data.operations || []);
   const latest = (data.events || []).find(event => event.type === "response_debug_snapshot") || null;
   const marker = latest && latest.completionMarker || task.completionMarker || "No marker persisted";
   const values = [
