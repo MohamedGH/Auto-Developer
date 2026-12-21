@@ -84,3 +84,8 @@ test("ChatGPT live diagnostics UI exposes marker, DOM polling, browser and recov
 test("dashboard bootstrap never contains escaped newline text between JavaScript statements", () => {
   assert.equal(app.includes("\\nsetInterval("), false, "A literal \\n in app.js breaks parsing and prevents all dashboard controls from initializing.");
 });
+
+
+test("dashboard loads the corrected application bundle with a cache-busting version", () => {
+  assert.ok(html.includes('<script src="/app.js?v=3177115"></script>'));
+});
