@@ -879,10 +879,20 @@ class AutomationRunner {
       previousText = text;
 
       let markerMatch = null;
+      let markerScan = null;
       if (completionMarker) {
-        markerMatch = newResponse
-          ? findCompletionInCandidates(snapshot.markerTexts || [text], completionMarker)
-          : null;
+        markerMatch = findCompletionInCandidates(snapshot.markerTexts || [text], completionMarker);
+        if (!markerMatch) {
+          const frameScan = await this.findCompletionMarkerInFrames(completionMarker);
+          markerMatch = frameScan.match;
+          markerScan = frameScan.diagnostic;
+        } else {
+          markerScan = {
+            frameCount: snapshot.frameCount || 0, occurrenceCount: null, scannedTextNodes: null,
+            frames: [], matched: true, matchSource: markerMatch.candidateSource,
+            rejectionReason: null, usedSemanticSelector: true
+          };
+        }
         const debugNow = Date.now();
         if (debugNow - (this.lastResponseDebugAt || 0) >= 2000) {
           this.lastResponseDebugAt = debugNow;
@@ -912,10 +922,17 @@ class AutomationRunner {
           });
           this.log({
             type: "debug_operation", operationId: require("crypto").randomUUID(),
+            group: "dom", step: "scan_completion_marker", label: "Recherche du marqueur dans tous les frames",
+            phase: "sampled", status: markerScan && markerScan.matched ? "marker_found" :
+              (markerScan && markerScan.occurrenceCount === 0 ? "marker_not_in_dom" : "marker_not_confirmed"),
+            durationMs: null, details: markerScan || { rejectionReason: "scan_not_run" }
+          });
+          this.log({
+            type: "debug_operation", operationId: require("crypto").randomUUID(),
             group: "response", step: "evaluate_response_state", label: "Évaluation de l’état de la réponse",
             phase: "sampled", status: markerMatch ? "marker_found" : (newResponse ? "new_response_without_marker" : "no_new_response"),
             durationMs: 0,
-            details: { generating, generationIndicatorObserved: observedGeneration, generationProbe: this.lastGenerationProbe || null, newResponse, stableChecks, markerFound: Boolean(markerMatch), markerStableChecks, markerExpected: Boolean(completionMarker), responseTextLength: text.length }
+            details: { generating, generationIndicatorObserved: observedGeneration, generationProbe: this.lastGenerationProbe || null, newResponse, stableChecks, markerFound: Boolean(markerMatch), markerStableChecks, markerExpected: Boolean(completionMarker), responseTextLength: text.length, markerScan: markerScan || null }
           });
           this.log({
             type: "response_debug_snapshot",
@@ -926,6 +943,7 @@ class AutomationRunner {
             markerCandidateSource: markerMatch && markerMatch.candidateSource || null,
             markerCandidateIndex: markerMatch && markerMatch.candidateIndex,
             markerTrailingTextLength: markerMatch ? markerMatch.trailingTextLength : null,
+            markerScan: markerScan || null,
             markerStableChecks,
             stableChecks,
             generating,
