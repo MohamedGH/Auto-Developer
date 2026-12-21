@@ -87,7 +87,7 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 
 
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
-  assert.ok(html.includes('<script src="/app.js?v=copy-full-debug-1"></script>'));
+  assert.ok(html.includes('<script src="/app.js?v=frame-marker-scan-1"></script>'));
 });
 
 
@@ -166,4 +166,17 @@ test("Copy full debug exports every ChatGPT diagnostic operation since Clear deb
   assert.ok(server.includes("const events = full ? allDiagnosticEvents : allDiagnosticEvents.slice(0, 100)"));
   assert.ok(server.includes("readChatgptDebugClearedAt()"));
   assert.ok(app.includes('"AUDIT TRAIL"'));
+});
+
+
+test("ChatGPT completion marker scanning inspects text nodes in every frame and exposes structural diagnostics", () => {
+  const automation = fs.readFileSync(path.join(root, "src", "automation.js"), "utf8");
+  assert.ok(automation.includes("async findCompletionMarkerInFrames(marker)"));
+  assert.ok(automation.includes("document.createTreeWalker(root, NodeFilter.SHOW_TEXT)"));
+  assert.ok(automation.includes("single_marker_occurrence_not_confirmed_as_assistant"));
+  assert.ok(automation.includes("marker_not_present_in_any_frame"));
+  assert.ok(automation.includes('step: "scan_completion_marker"'));
+  assert.ok(automation.includes("markerScan: markerScan || null"));
+  assert.ok(app.includes("Marker occurrences in frames"));
+  assert.ok(app.includes("Frame marker scan"));
 });
