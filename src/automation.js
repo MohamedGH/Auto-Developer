@@ -526,14 +526,19 @@ class AutomationRunner {
     throw new Error("Timed out waiting for ChatGPT to finish. Inspect the browser before retrying; the prompt may already have been submitted.");
   }
 
-  async generateRepairResponse(prompt) {
+  async generateRepairResponse(prompt, lifecycle = {}) {
     await this.checkpoint();
     if (!this.browserReady || !this.context || !this.page || this.page.isClosed()) {
       throw new Error("Open ChatGPT, sign in, and select the target conversation before starting automatic repair.");
     }
     const baseline = await this.assistantSnapshot();
-    await this.sendPrompt(prompt);
-    return this.waitForCompletion(baseline);
+    if (typeof lifecycle.onPrepared === "function") await lifecycle.onPrepared(baseline);
+    await this.sendPrompt(prompt, async () => {
+      if (typeof lifecycle.onAccepted === "function") await lifecycle.onAccepted();
+    });
+    const response = await this.waitForCompletion(baseline);
+    if (typeof lifecycle.onResponse === "function") await lifecycle.onResponse(response);
+    return response;
   }
 
   async run() {
@@ -624,6 +629,13 @@ class AutomationRunner {
             item.execution.responseReceivedAt = new Date().toISOString();
             item.execution.conversationUrl = this.page.url();
             if (this.state.featureProject) this.state.featureProject.chatConversationUrl = this.page.url();
+            this.persist();
+          } else if (wasInterrupted && resumeAction === "recover_ci_repair_response") {
+            this.reportProgress("resume_ci_repair_response", "Correctif CI déjà envoyé : récupération de sa réponse sans renvoyer le prompt.");
+            const repairResponse = await this.waitForCompletion(item.execution.ciRepairBaseline);
+            item.execution.ciRepairResponse = String(repairResponse || "").slice(0, 40000);
+            item.execution.phase = "ci_repair_response_received";
+            item.execution.ciRepairResponseReceivedAt = new Date().toISOString();
             this.persist();
           } else {
             this.reportProgress("chatgpt_submission", "Envoi de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");

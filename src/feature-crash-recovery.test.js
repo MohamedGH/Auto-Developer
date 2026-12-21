@@ -247,3 +247,64 @@ test("crash during GitHub Actions polling clears stale busy flags and preserves 
   assert.equal(state.featureProject.pipeline.activeCheck, null);
   assert.match(state.featureProject.pipeline.workflowCheckError, /interrompue par un redémarrage/);
 });
+
+
+test("crash after ChatGPT accepted a CI repair resumes by reading the saved assistant baseline", () => {
+  const { state, queueRecovery } = simulateRestart({
+    status: "running",
+    currentIndex: 0,
+    queue: [activeFeatureItem({
+      response: "initial implementation receipt",
+      pushReceipt: { repository: "owner/repo", branch: "main", commit: "a".repeat(40) },
+      execution: {
+        phase: "ci_repair_submitted",
+        ciRepairBaseline: { count: 5, id: "assistant-5", text: "previous answer" },
+        ciRepairAttempt: 2,
+        ciRepairAttemptsCompleted: 1
+      }
+    })]
+  });
+
+  assert.equal(queueRecovery.status, "ready");
+  assert.equal(state.queue[0].status, "interrupted");
+  assert.equal(getFeatureResumeAction(state.queue[0]), "recover_ci_repair_response");
+  assert.equal(state.queue[0].execution.ciRepairAttemptsCompleted, 1);
+  assert.equal(state.queue[0].pushReceipt.commit, "a".repeat(40));
+});
+
+test("crash after a CI repair commit checkpoint preserves the newest commit and repair budget", () => {
+  const latestReceipt = { repository: "owner/repo", branch: "main", commit: "b".repeat(40) };
+  const { state, queueRecovery } = simulateRestart({
+    status: "running",
+    currentIndex: 0,
+    queue: [activeFeatureItem({
+      response: "initial implementation receipt",
+      pushReceipt: latestReceipt,
+      execution: {
+        phase: "ci_repair_pushed",
+        ciRepairAttemptsCompleted: 2,
+        ciRepairAttempt: 2
+      }
+    })]
+  });
+
+  assert.equal(queueRecovery.status, "ready");
+  assert.equal(getFeatureResumeAction(state.queue[0]), "continue_response");
+  assert.equal(state.queue[0].pushReceipt.commit, latestReceipt.commit);
+  assert.equal(state.queue[0].execution.ciRepairAttemptsCompleted, 2);
+});
+
+test("crash during an unconfirmed CI repair submission is sent to manual review", () => {
+  const { state, queueRecovery } = simulateRestart({
+    status: "running",
+    currentIndex: 0,
+    queue: [activeFeatureItem({
+      response: "initial implementation receipt",
+      execution: { phase: "ci_repair_submitting", ciRepairAttempt: 1 }
+    })]
+  });
+
+  assert.equal(queueRecovery.status, "blocked");
+  assert.equal(state.queue[0].status, "needs_review");
+  assert.equal(getFeatureResumeAction(state.queue[0]), "manual_review");
+});

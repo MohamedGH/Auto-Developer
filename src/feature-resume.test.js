@@ -70,3 +70,35 @@ test("resumes a running task whose crash occurred before its first submission ch
   assert.equal(result.items[0].action, "submit");
   assert.equal(state.featureProject.features[0].status, "interrupted");
 });
+
+
+test("recovers a CI repair response from its persisted baseline without submitting it twice", () => {
+  assert.equal(getFeatureResumeAction({
+    response: "original feature response",
+    execution: { phase: "ci_repair_submitted", ciRepairBaseline: { count: 8, id: "assistant-8", text: "before repair" } }
+  }), "recover_ci_repair_response");
+});
+
+test("reuses a persisted CI repair response to extract its pushed commit", () => {
+  assert.equal(getFeatureResumeAction({
+    response: "original feature response",
+    execution: { phase: "ci_repair_response_received", ciRepairResponse: "AUTO_DEVELOPER_GITHUB_PUSH receipt" }
+  }), "continue_response");
+});
+
+test("rechecks the latest saved repair commit after a restart without asking ChatGPT again", () => {
+  for (const phase of ["ci_repair_pushed", "ci_workflow_verification", "ci_workflow_failed", "ci_workflow_verified"]) {
+    assert.equal(getFeatureResumeAction({
+      response: "original feature response",
+      pushReceipt: { repository: "owner/repo", branch: "main", commit: "a".repeat(40) },
+      execution: { phase, ciRepairAttemptsCompleted: 2 }
+    }), "continue_response");
+  }
+});
+
+test("blocks an ambiguous CI repair submission instead of risking a duplicate prompt", () => {
+  assert.equal(getFeatureResumeAction({
+    response: "original feature response",
+    execution: { phase: "ci_repair_submitting", ciRepairBaseline: { count: 3 } }
+  }), "manual_review");
+});

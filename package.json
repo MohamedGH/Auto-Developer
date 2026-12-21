@@ -1,8 +1,8 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "private": true,
-  "description": "Crash-safe ChatGPT-assisted repository automation with checkpointed Feature Development crash recovery tests",
+  "description": "Crash-safe ChatGPT-assisted repository automation with durable GitHub Actions repair checkpoints",
   "main": "src/server.js",
   "engines": {
     "node": ">=20"

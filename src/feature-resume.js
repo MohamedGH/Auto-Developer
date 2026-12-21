@@ -4,6 +4,20 @@ function getFeatureResumeAction(item) {
   if (!item || !item.execution || typeof item.execution !== "object") return "manual_review";
   const execution = item.execution;
   if (["push_verified", "completed"].includes(execution.phase)) return "complete";
+  if (execution.phase === "ci_repair_submitting") return "manual_review";
+  if (execution.phase === "ci_repair_submitted") {
+    return execution.ciRepairBaseline && typeof execution.ciRepairBaseline === "object"
+      ? "recover_ci_repair_response"
+      : "manual_review";
+  }
+  if (execution.phase === "ci_repair_response_received") {
+    return typeof execution.ciRepairResponse === "string" && execution.ciRepairResponse.length > 0
+      ? "continue_response"
+      : "manual_review";
+  }
+  if (["ci_repair_pushed", "ci_workflow_verification", "ci_workflow_failed", "ci_workflow_verified"].includes(execution.phase)) {
+    return typeof item.response === "string" && item.response.length > 0 ? "continue_response" : "manual_review";
+  }
   if (["response_received", "push_verification"].includes(execution.phase)) return typeof item.response === "string" && item.response.length > 0 ? "continue_response" : "manual_review";
   if (["submitting", "submitted"].includes(execution.phase)) return execution.baseline && typeof execution.baseline === "object" ? "recover_response" : "manual_review";
   if (execution.phase === "prepared") return "submit";

@@ -281,3 +281,10 @@ Lorsqu'Auto Developer redémarre pendant la validation d'un patch Feature Develo
 Avant chaque exécution, Auto Developer vérifie que le workspace existe toujours, que HEAD correspond au commit de base approuvé, que la liste exacte des fichiers modifiés n'a pas changé, que chaque empreinte SHA-256 correspond au patch appliqué, que `git diff --check` passe et que les identifiants des commandes autorisées sont toujours disponibles. Toute divergence bloque immédiatement la reprise sans exécuter de commande.
 
 Une expiration de commande peut déclencher une nouvelle tentative dans la limite configurée. Un échec fonctionnel ordinaire arrête la reprise et laisse les diagnostics et sorties à examiner. Les tentatives, contrôles d'intégrité, délais et résultats sont persistés dans l'historique et le rapport exportable. Aucun commit ni push n'est effectué automatiquement.
+
+
+## Fiabilité du cycle Feature Development (v1.24.0)
+
+Chaque tâche Feature Development est considérée terminée uniquement après vérification stable des workflows GitHub déclenchés par son commit sur `main`. Si un workflow échoue, Auto Developer demande à ChatGPT d'inspecter les jobs et leurs logs, de corriger directement le dépôt, de pousser un nouveau commit, puis vérifie à nouveau ce nouveau SHA. Trois correctifs automatiques au maximum sont autorisés par tâche ; un échec persistant bloque la file avant la fonctionnalité suivante.
+
+Les étapes de cette boucle sont persistées : commit contrôlé, numéro de tentative, baseline de conversation, confirmation d'envoi du prompt, réponse de réparation reçue, nouveau reçu de push et commit à revérifier. Après redémarrage, une réponse déjà envoyée est récupérée à partir de sa baseline ; un correctif déjà poussé est revalidé sur son SHA exact. Un état de soumission ambigu est bloqué pour contrôle manuel plutôt que de risquer un prompt ou un push en double. L'historique CI de chaque tâche conserve les commits en échec, les correctifs poussés et le résultat final.

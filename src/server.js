@@ -285,13 +285,31 @@ async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) 
   const targetUrl = project.mode === "local_new" ? project.remoteUrl : project.repoUrl;
   if (!targetUrl) throw new Error("Aucun dépôt GitHub distant n'est configuré. Pour un nouveau projet, rattachez d'abord un dépôt GitHub.");
   const target = parseGithubRepository(targetUrl);
-  if (receipt.repository.toLowerCase() !== target.fullName.toLowerCase()) {
-    throw new Error("Le reçu de push cible " + receipt.repository + " au lieu du dépôt demandé " + target.fullName + ".");
-  }
-  if (receipt.branch !== "main" || project.branch !== "main") {
-    throw new Error("Le push automatique est autorisé uniquement sur main. Branche demandée : " + receipt.branch + ".");
-  }
+  const assertReceiptTarget = value => {
+    if (!value || value.repository.toLowerCase() !== target.fullName.toLowerCase()) {
+      throw new Error("Le reçu de push cible " + (value && value.repository || "un dépôt inconnu") + " au lieu du dépôt demandé " + target.fullName + ".");
+    }
+    if (value.branch !== "main" || project.branch !== "main") {
+      throw new Error("Le push automatique est autorisé uniquement sur main. Branche demandée : " + value.branch + ".");
+    }
+  };
+  assertReceiptTarget(receipt);
+
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const persistCiCheckpoint = (phase, details = {}) => {
+    item.execution = {
+      ...(item.execution || {}),
+      ...details,
+      phase,
+      ciCheckpointAt: new Date().toISOString()
+    };
+    persist();
+  };
+  const addCiHistory = entry => {
+    item.ciRepairHistory = Array.isArray(item.ciRepairHistory) ? item.ciRepairHistory : [];
+    item.ciRepairHistory.push({ at: new Date().toISOString(), ...entry });
+    item.ciRepairHistory = item.ciRepairHistory.slice(-20);
+  };
   const pollCommit = async sha => {
     const started = Date.now();
     let latest = null;
@@ -317,30 +335,86 @@ async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) 
     throw new Error("Délai dépassé : les workflows GitHub Actions n'ont pas atteint un état stable et vérifié pour le commit " + sha.slice(0, 12) + ". " + (latest && latest.message || ""));
   };
 
-  let currentReceipt = receipt;
-  for (let repair = 0; repair <= 3; repair++) {
+  let currentReceipt = item.pushReceipt || receipt;
+  assertReceiptTarget(currentReceipt);
+  let repairsCompleted = Math.max(0, Number(item.execution && item.execution.ciRepairAttemptsCompleted) || 0);
+
+  // The assistant response is checkpointed before parsing the push receipt. If
+  // shutdown happens in that window, parse the stored response, not a new prompt.
+  if (item.execution && item.execution.phase === "ci_repair_response_received" &&
+      typeof item.execution.ciRepairResponse === "string" && item.execution.ciRepairResponse) {
+    const recoveredReceipt = extractGithubPushReceipt(item.execution.ciRepairResponse);
+    assertReceiptTarget(recoveredReceipt);
+    if (recoveredReceipt.commit === currentReceipt.commit) {
+      throw new Error("ChatGPT a renvoyé le même SHA après réparation : aucun nouveau commit correctif n'a été poussé.");
+    }
+    const recoveredAttempt = Math.max(repairsCompleted, Number(item.execution.ciRepairAttempt) || 0);
+    currentReceipt = recoveredReceipt;
+    item.pushReceipt = recoveredReceipt;
+    repairsCompleted = recoveredAttempt;
+    persistCiCheckpoint("ci_repair_pushed", {
+      ciRepairAttemptsCompleted: repairsCompleted,
+      ciRepairPushedAt: new Date().toISOString(),
+      ciRepairResponse: null,
+      ciRepairBaseline: null
+    });
+    addCiHistory({ status: "repair_pushed", attempt: repairsCompleted, commit: currentReceipt.commit });
+    persist();
+  }
+
+  while (true) {
+    item.pushReceipt = currentReceipt;
+    persistCiCheckpoint("ci_workflow_verification", {
+      ciWorkflowCommit: currentReceipt.commit,
+      ciRepairAttemptsCompleted: repairsCompleted
+    });
     await verifyGithubCommitOnBranch({ repositoryUrl: targetUrl, commitSha: currentReceipt.commit, branch: "main" });
     const workflow = await pollCommit(currentReceipt.commit);
     if (workflow.status === "success") {
+      addCiHistory({ status: "success", commit: currentReceipt.commit, repairsCompleted });
+      persistCiCheckpoint("ci_workflow_verified", {
+        ciWorkflowCommit: currentReceipt.commit,
+        ciRepairAttemptsCompleted: repairsCompleted,
+        ciWorkflowVerifiedAt: new Date().toISOString()
+      });
       return {
         status: "success",
         repository: target.fullName,
         branch: "main",
         commit: currentReceipt.commit,
         checkedAt: workflow.checkedAt,
+        repairAttempts: repairsCompleted,
         runs: workflow.runs
       };
     }
-    if (workflow.status !== "failure" || repair === 3) {
+
+    addCiHistory({
+      status: workflow.status,
+      attempt: repairsCompleted,
+      failedCommit: currentReceipt.commit,
+      message: workflow.message || null
+    });
+    persistCiCheckpoint("ci_workflow_failed", {
+      ciWorkflowCommit: currentReceipt.commit,
+      ciLastWorkflowStatus: workflow.status,
+      ciLastWorkflowMessage: workflow.message || null,
+      ciRepairAttemptsCompleted: repairsCompleted
+    });
+    if (workflow.status !== "failure") {
       throw new Error("La validation GitHub Actions n'est pas verte pour " + currentReceipt.commit.slice(0, 12) + " : " + workflow.message + " " + (workflow.action || ""));
     }
+    if (repairsCompleted >= 3) {
+      throw new Error("GitHub Actions échoue toujours après trois correctifs automatiques. Dernier commit : " + currentReceipt.commit.slice(0, 12) + ". " + (workflow.message || ""));
+    }
 
+    const attempt = repairsCompleted + 1;
+    const failedCommit = currentReceipt.commit;
     log({
       type: "feature_github_ci_repair_requested",
       featureId: item.featureId,
       repository: target.fullName,
-      failedCommit: currentReceipt.commit,
-      attempt: repair + 1
+      failedCommit,
+      attempt
     });
     const repairPrompt = [
       "La fonctionnalité est poussée sur GitHub, mais ses GitHub Actions ont échoué.",
@@ -348,23 +422,53 @@ async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) 
       "Dépôt : " + target.fullName,
       "Branche : main",
       "Fonctionnalité : " + (item.label || item.featureId),
-      "Commit en échec : " + currentReceipt.commit,
+      "Commit en échec : " + failedCommit,
       "Résultat Actions exact :",
       JSON.stringify(workflow, null, 2).slice(0, 24000),
       "Inspecte les jobs et logs des workflows en échec via les outils GitHub avant de corriger. Préserve les commits précédents et utilise la tête actuelle de main comme parent.",
       "Après le push réussi, retourne exactement un bloc <AUTO_DEVELOPER_GITHUB_PUSH>{\"repository\":\"owner/repository\",\"branch\":\"main\",\"commit\":\"40-character-sha\",\"url\":\"commit-url\"}</AUTO_DEVELOPER_GITHUB_PUSH> avec les vraies valeurs.",
       "Si tu ne peux pas effectuer le push, explique le blocage sans fournir de patch."
     ].join("\n");
-    activeRunner.reportProgress("github_ci_repair", "GitHub Actions a échoué. ChatGPT diagnostique les logs et pousse un correctif (" + (repair + 1) + "/3).");
-    const repairResponse = await activeRunner.generateRepairResponse(repairPrompt);
+
+    activeRunner.reportProgress("github_ci_repair", "GitHub Actions a échoué. ChatGPT diagnostique les logs et pousse un correctif (" + attempt + "/3).");
+    const repairResponse = await activeRunner.generateRepairResponse(repairPrompt, {
+      onPrepared: baseline => persistCiCheckpoint("ci_repair_submitting", {
+        ciRepairAttempt: attempt,
+        ciRepairFailedCommit: failedCommit,
+        ciRepairBaseline: baseline,
+        ciRepairPromptPreparedAt: new Date().toISOString()
+      }),
+      onAccepted: () => persistCiCheckpoint("ci_repair_submitted", {
+        ciRepairSubmittedAt: new Date().toISOString()
+      }),
+      onResponse: response => persistCiCheckpoint("ci_repair_response_received", {
+        ciRepairResponse: String(response || "").slice(0, 40000),
+        ciRepairResponseReceivedAt: new Date().toISOString()
+      })
+    });
     const repairedReceipt = extractGithubPushReceipt(repairResponse);
-    if (repairedReceipt.commit === currentReceipt.commit) throw new Error("ChatGPT a renvoyé le même SHA après réparation : aucun nouveau commit correctif n'a été poussé.");
-    currentReceipt = repairedReceipt;
-    if (currentReceipt.repository.toLowerCase() !== target.fullName.toLowerCase() || currentReceipt.branch !== "main") {
-      throw new Error("Le correctif ChatGPT n'a pas été poussé sur le dépôt et la branche attendus.");
+    assertReceiptTarget(repairedReceipt);
+    if (repairedReceipt.commit === failedCommit) {
+      throw new Error("ChatGPT a renvoyé le même SHA après réparation : aucun nouveau commit correctif n'a été poussé.");
     }
+
+    currentReceipt = repairedReceipt;
+    item.pushReceipt = repairedReceipt;
+    repairsCompleted = attempt;
+    persistCiCheckpoint("ci_repair_pushed", {
+      ciRepairAttemptsCompleted: repairsCompleted,
+      ciRepairPushedAt: new Date().toISOString(),
+      ciRepairResponse: null,
+      ciRepairBaseline: null
+    });
+    addCiHistory({
+      status: "repair_pushed",
+      attempt,
+      failedCommit,
+      repairedCommit: repairedReceipt.commit
+    });
+    persist();
   }
-  throw new Error("La boucle de réparation GitHub a atteint sa limite.");
 }
 
 function publicState() {
