@@ -656,6 +656,8 @@ function renderChatgptDiagnostics(data) {
     ["Execution phase", task.phase || "not submitted / not checkpointed"],
     ["Expected marker", marker],
     ["Marker found in DOM", latest ? (latest.markerFound ? "YES" : "NO") : "No polling snapshot yet"],
+    ["Marker occurrences in frames", latest && latest.markerScan ? (latest.markerScan.occurrenceCount === null ? "Matched by existing selector" : String(latest.markerScan.occurrenceCount)) : "Not scanned"],
+    ["Frame marker scan", latest && latest.markerScan ? (latest.markerScan.matched ? "MATCH · " + (latest.markerScan.matchSource || "DOM") : latest.markerScan.rejectionReason || "No match") : "—"],
     ["Marker stable checks", latest ? String(latest.markerStableChecks || 0) + "/2" : "—"],
     ["Generation indicator", latest ? (latest.generating ? "VISIBLE" : "not visible") : "—"],
     ["New assistant response", latest ? (latest.newResponse ? "YES" : "NO") : "—"],
@@ -709,6 +711,7 @@ function renderChatgptDiagnostics(data) {
       event.snapshotDurationMs !== undefined ? "probe=" + event.snapshotDurationMs + " ms" : "",
       event.selectedDomSource || "",
       event.probeErrors && event.probeErrors.length ? "probeErrors=" + event.probeErrors.length : "",
+      event.markerScan && event.markerScan.occurrenceCount !== null ? "markerOccurrences=" + event.markerScan.occurrenceCount : "",
       event.pageUrl || ""
     ].filter(Boolean).join(" · ");
     return '<article class="chatgpt-debug-event ' + level + '"><div><b>' + escapeHtml(event.type || "event") + '</b><time>' +
