@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const {
   AutomationRunner,
   normalizeCdpEndpoint,
+  normalizeExtensionProfileDirectory,
   selectBrowserPage
 } = require("./automation");
 
@@ -23,15 +24,20 @@ function createFakeBrowser(pages) {
 
 function createRunner(browser) {
   const state = {};
+  const browserType = {
+    lastEndpoint: null,
+    async connectOverCDP(endpoint) {
+      this.lastEndpoint = endpoint;
+      return browser;
+    }
+  };
   const runner = new AutomationRunner({
     state,
     persist() {},
     log() {},
-    browserType: {
-      async connectOverCDP() { return browser; }
-    }
+    browserType
   });
-  return { runner, state };
+  return { runner, state, browserType };
 }
 
 test("accepts loopback HTTP and WebSocket debugging endpoints", () => {
@@ -44,6 +50,13 @@ test("rejects remote hosts, credentials, and unsupported protocols", () => {
   assert.throws(() => normalizeCdpEndpoint("http://192.168.1.20:9222"), /only connects.*this computer/i);
   assert.throws(() => normalizeCdpEndpoint("http://user:pass@127.0.0.1:9222"), /credentials/i);
   assert.throws(() => normalizeCdpEndpoint("file:///tmp/browser"), /HTTP or WebSocket/i);
+});
+
+test("normalizes Chrome profile folder names and rejects path traversal", () => {
+  assert.equal(normalizeExtensionProfileDirectory("Default"), "Default");
+  assert.equal(normalizeExtensionProfileDirectory(" Profile 1 "), "Profile 1");
+  assert.throws(() => normalizeExtensionProfileDirectory("..\\Profile 1"), /only the Chrome profile folder name/i);
+  assert.throws(() => normalizeExtensionProfileDirectory("Profile/1"), /only the Chrome profile folder name/i);
 });
 
 test("selects the requested context and tab", () => {
@@ -101,9 +114,10 @@ test("starts an extension session, selects one shared tab and disconnects safely
   ];
   const { browser, context } = createFakeBrowser(pages);
   browser.isConnected = () => true;
-  const { runner, state } = createRunner(browser);
+  const { runner, state, browserType } = createRunner(browser);
   runner.waitForComposer = async () => {};
-  const tabs = await runner.openBrowserExtension("chrome");
+  const tabs = await runner.openBrowserExtension("chrome", "Profile 1");
+  assert.equal(browserType.lastEndpoint, "extension://chrome/Profile%201");
   assert.equal(tabs.length, 1);
   assert.equal(state.browserStatus, "selecting");
   assert.equal(state.browserMode, "extension");

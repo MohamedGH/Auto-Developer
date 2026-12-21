@@ -1949,7 +1949,7 @@ app.post("/api/browser/extension/connect", async (req, res) => {
   state.browserMode = null;
   state.lastError = null;
   persist();
-  runnerPromise = runner.openBrowserExtension(req.body && req.body.channel);
+  runnerPromise = runner.openBrowserExtension(req.body && req.body.channel, req.body && req.body.profileDirectory);
   try {
     const tabs = await runnerPromise;
     state.browserStatus = "selecting";

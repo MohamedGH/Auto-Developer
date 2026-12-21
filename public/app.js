@@ -599,7 +599,10 @@ $("connectExtensionBtn").addEventListener("click", async () => {
   $("connectExtensionBtn").disabled = true;
   setNotice("Opening the Playwright Extension connection. In the browser prompt, approve Auto Developer and share the ChatGPT tab.", "info");
   try {
-    const result = await api("/api/browser/extension/connect", { channel: $("browserExtensionChannel").value });
+    const result = await api("/api/browser/extension/connect", {
+      channel: $("browserExtensionChannel").value,
+      profileDirectory: $("browserExtensionProfile").value.trim() || "Default"
+    });
     render(result.state);
     const chatCount = populateChatGptTabs(result.tabs);
     if (chatCount) {

@@ -38,6 +38,17 @@ function normalizeExtensionChannel(channel) {
   return value;
 }
 
+function normalizeExtensionProfileDirectory(profileDirectory) {
+  const value = String(profileDirectory || "Default").trim() || "Default";
+  if (value === "." || value === ".." || /[\\\\/:*?"<>|]/.test(value) || /[\\u0000-\\u001f]/.test(value)) {
+    throw new Error("Enter only the Chrome profile folder name shown at chrome://version, for example Default or Profile 1.");
+  }
+  if (value.length > 80) {
+    throw new Error("The browser profile folder name must not exceed 80 characters.");
+  }
+  return value;
+}
+
 async function readBrowserTabs(browser) {
   const tabs = [];
   const contexts = browser.contexts();
@@ -133,12 +144,13 @@ class AutomationRunner {
     });
   }
 
-  async openBrowserExtension(channel) {
+  async openBrowserExtension(channel, profileDirectory = "Default") {
     if (this.browser || this.context) {
       throw new Error("A browser session is already connected. Disconnect it before connecting another profile.");
     }
     const selectedChannel = normalizeExtensionChannel(channel);
-    const endpoint = "extension://" + selectedChannel;
+    const selectedProfile = normalizeExtensionProfileDirectory(profileDirectory);
+    const endpoint = "extension://" + selectedChannel + "/" + encodeURIComponent(selectedProfile);
     let browser;
     try {
       browser = await this.browserType.connectOverCDP(endpoint, { timeout: 60000 });
@@ -156,7 +168,7 @@ class AutomationRunner {
       this.state.browserStatus = "selecting";
       this.state.browserMode = "extension";
       this.persist();
-      this.log({ type: "browser_extension_connected", channel: selectedChannel, tabs: tabs.length });
+      this.log({ type: "browser_extension_connected", channel: selectedChannel, profileDirectory: selectedProfile, endpoint, tabs: tabs.length });
       return tabs;
     } catch (error) {
       if (this.browser === browser) {
@@ -832,4 +844,4 @@ class AutomationRunner {
   }
 }
 
-module.exports = { AutomationRunner, normalizeCdpEndpoint, normalizeExtensionChannel, selectBrowserPage };
+module.exports = { AutomationRunner, normalizeCdpEndpoint, normalizeExtensionChannel, normalizeExtensionProfileDirectory, selectBrowserPage };

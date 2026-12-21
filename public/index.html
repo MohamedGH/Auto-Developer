@@ -58,7 +58,13 @@
         <button class="primary" id="connectExtensionBtn">Connect using Playwright Extension</button>
         <a class="browser-extension-link" href="https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm" target="_blank" rel="noopener noreferrer">Install official extension</a>
       </div>
-      <p class="browser-attach-help">Uses the normal browser profile and its signed-in tabs. Install the extension once, connect, then approve and share the ChatGPT tab when prompted.</p>
+      <div class="browser-extension-profile">
+        <label for="browserExtensionProfile">Chrome profile folder
+          <input id="browserExtensionProfile" type="text" value="Default" maxlength="80" placeholder="Default or Profile 1" autocomplete="off">
+        </label>
+        <p class="browser-attach-help">The extension must be installed in this exact profile. Find the folder name in <code>chrome://version</code> → <strong>Profile Path</strong> (the final folder, for example <code>Profile 1</code>).</p>
+      </div>
+      <p class="browser-attach-help">Connect, approve the Playwright Extension prompt, then share the ChatGPT tab when prompted.</p>
       <div class="browser-attach-fields">
         <label>Local debugging endpoint
           <input id="cdpEndpoint" type="url" value="http://127.0.0.1:9222" placeholder="http://127.0.0.1:9222">
