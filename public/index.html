@@ -415,10 +415,11 @@
 
     <section class="panel chatgpt-debug-panel">
       <div class="section-head">
-        <div><div class="eyebrow">LIVE DIAGNOSTICS</div><h2>ChatGPT response debug</h2><p>Live evidence showing what Auto Developer sees in the selected ChatGPT tab, the expected marker, browser connection and recovery state.</p></div>
+        <div><div class="eyebrow">LIVE DIAGNOSTICS</div><h2>ChatGPT response debug</h2><p>Step-by-step trace: browser connection → selected tab → prompt → DOM probes → assistant response → marker validation.</p></div>
         <div class="section-actions"><span id="chatgptDebugUpdated" class="history-meta">Not refreshed yet</span><button class="secondary" id="refreshChatgptDebugBtn">Refresh debug</button></div>
       </div>
       <div id="chatgptDebugSummary" class="chatgpt-debug-summary"><div class="empty-state">Waiting for diagnostic data.</div></div>
+      <details class="chatgpt-debug-events" open><summary>DOM probe details and errors</summary><div id="chatgptDebugProbe" class="chatgpt-debug-events-list"><div class="empty-state">No DOM probe captured yet.</div></div></details>
       <details class="chatgpt-debug-events" open>
         <summary>Recent response and browser events</summary>
         <div id="chatgptDebugEvents" class="chatgpt-debug-events-list"><div class="empty-state">No diagnostic events yet.</div></div>
@@ -438,6 +439,6 @@
     </footer>
   </main>
 
-  <script src="/app.js?v=3177115"></script>
+  <script src="/app.js?v=dom-probe-1"></script>
 </body>
 </html>
