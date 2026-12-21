@@ -144,6 +144,29 @@ class AutomationRunner {
     }
   }
 
+  async traceOperation(group, step, label, execute, details = {}) {
+    const operationId = require("crypto").randomUUID();
+    const startedAt = Date.now();
+    const base = { type: "debug_operation", operationId, group, step, label };
+    this.log({ ...base, phase: "started", status: "running", details });
+    try {
+      const result = await execute();
+      const resultDetails = {};
+      if (typeof result === "string") resultDetails.responseLength = result.length;
+      else if (Array.isArray(result)) resultDetails.resultCount = result.length;
+      else if (result && typeof result === "object") {
+        if (typeof result.url === "string") resultDetails.url = result.url;
+        if (typeof result.title === "string") resultDetails.title = result.title;
+      }
+      if (this.lastComposerProbe && group === "composer") resultDetails.composerProbe = this.lastComposerProbe;
+      this.log({ ...base, phase: "finished", status: "completed", durationMs: Date.now() - startedAt, details: { ...details, ...resultDetails } });
+      return result;
+    } catch (error) {
+      this.log({ ...base, phase: "failed", status: "failed", durationMs: Date.now() - startedAt, details, error: String(error && error.message || error).slice(0, 1200) });
+      throw error;
+    }
+  }
+
   watchBrowserConnection(browser) {
     browser.on("disconnected", () => {
       if (this.browser !== browser) return;
@@ -160,7 +183,11 @@ class AutomationRunner {
     });
   }
 
-  async openBrowserExtension(channel, profileDirectory = "Default") {
+    async openBrowserExtension(channel, profileDirectory = "Default") {
+    return this.traceOperation("browser", "connect_extension", "Connexion via Playwright Extension", () => this.openBrowserExtensionInternal(channel, profileDirectory), { channel, profileDirectory });
+  }
+
+  async openBrowserExtensionInternal(channel, profileDirectory = "Default") {
     if (this.browser || this.context) {
       throw new Error("A browser session is already connected. Disconnect it before connecting another profile.");
     }
@@ -202,7 +229,11 @@ class AutomationRunner {
     }
   }
 
-  async selectConnectedBrowserTab(contextIndex, pageIndex) {
+    async selectConnectedBrowserTab(contextIndex, pageIndex) {
+    return this.traceOperation("tab", "select_shared_tab", "Sélection de l’onglet partagé", () => this.selectConnectedBrowserTabInternal(contextIndex, pageIndex), { contextIndex, pageIndex });
+  }
+
+  async selectConnectedBrowserTabInternal(contextIndex, pageIndex) {
     if (!this.browser || !this.browser.isConnected() || this.connectionMode !== "extension") {
       throw new Error("Connect to your browser with the Playwright Extension before selecting a tab.");
     }
@@ -266,16 +297,37 @@ class AutomationRunner {
   }
 
   async findComposer() {
-    return this.firstVisible([
+    const selectors = [
       '[data-testid="prompt-textarea"]',
       'div[contenteditable="true"][data-testid]',
       'textarea[placeholder]',
       'textarea',
       '[contenteditable="true"][role="textbox"]'
-    ]);
+    ];
+    const attempts = [];
+    for (const selector of selectors) {
+      try {
+        const locator = this.page.locator(selector).first();
+        const count = await locator.count();
+        const visible = count > 0 && await locator.isVisible().catch(() => false);
+        attempts.push({ selector, count, visible });
+        if (visible) {
+          this.lastComposerProbe = { attempts, selectedSelector: selector, found: true };
+          return locator;
+        }
+      } catch (error) {
+        attempts.push({ selector, count: null, visible: false, error: String(error.message || error).slice(0, 240) });
+      }
+    }
+    this.lastComposerProbe = { attempts, selectedSelector: null, found: false };
+    return null;
   }
 
-  async waitForComposer(timeoutMs) {
+    async waitForComposer(timeoutMs) {
+    return this.traceOperation("composer", "wait_for_composer", "Recherche du champ de saisie ChatGPT", () => this.waitForComposerInternal(timeoutMs), { timeoutMs, selectors: ['[data-testid="prompt-textarea"]', 'div[contenteditable="true"][data-testid]', 'textarea[placeholder]', 'textarea', '[contenteditable="true"][role="textbox"]'] });
+  }
+
+  async waitForComposerInternal(timeoutMs) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       await this.checkpoint();
@@ -286,7 +338,11 @@ class AutomationRunner {
     throw new Error("ChatGPT message composer was not found. Sign in normally and check that chatgpt.com has finished loading.");
   }
 
-  async listBrowserTabs(endpoint) {
+    async listBrowserTabs(endpoint) {
+    return this.traceOperation("browser", "discover_tabs", "Découverte des onglets du navigateur", () => this.listBrowserTabsInternal(endpoint), { endpointType: String(endpoint || "").split(":")[0] });
+  }
+
+  async listBrowserTabsInternal(endpoint) {
     const safeEndpoint = normalizeCdpEndpoint(endpoint);
     let browser;
     try {
@@ -308,7 +364,11 @@ class AutomationRunner {
     }
   }
 
-  async attachBrowser(endpoint, contextIndex, pageIndex) {
+    async attachBrowser(endpoint, contextIndex, pageIndex) {
+    return this.traceOperation("browser", "connect_cdp", "Connexion au navigateur via CDP", () => this.attachBrowserInternal(endpoint, contextIndex, pageIndex), { contextIndex, pageIndex });
+  }
+
+  async attachBrowserInternal(endpoint, contextIndex, pageIndex) {
     if (this.context && this.page && !this.page.isClosed()) {
       throw new Error("A browser is already connected. Disconnect it before selecting another browser tab.");
     }
@@ -352,7 +412,11 @@ class AutomationRunner {
     }
   }
 
-  async openBrowser() {
+    async openBrowser() {
+    return this.traceOperation("browser", "open_managed_browser", "Ouverture du navigateur intégré", () => this.openBrowserInternal(), {});
+  }
+
+  async openBrowserInternal() {
     if (this.context && this.page && !this.page.isClosed()) {
       await this.waitForComposer(15000);
       this.browserReady = true;
@@ -386,7 +450,11 @@ class AutomationRunner {
     this.log({ type: "browser_ready", url: this.page.url() });
   }
 
-  async closeBrowser() {
+    async closeBrowser() {
+    return this.traceOperation("browser", "disconnect_browser", "Fermeture de la connexion navigateur", () => this.closeBrowserInternal(), { connectionMode: this.connectionMode });
+  }
+
+  async closeBrowserInternal() {
     this.browserReady = false;
     const context = this.context;
     const browser = this.browser;
@@ -420,56 +488,76 @@ class AutomationRunner {
     return this.page.locator('[data-message-author-role="user"]').count().catch(() => 0);
   }
 
-  async sendPrompt(prompt, onAccepted = null, completionMarker = createCompletionMarker()) {
+    async sendPrompt(prompt, onAccepted = null, completionMarker = createCompletionMarker()) {
+    return this.traceOperation("submission", "send_prompt", "Envoi du prompt à ChatGPT", () => this.sendPromptInternal(prompt, onAccepted, completionMarker), { promptCharacters: String(prompt || "").length, markerExpected: Boolean(completionMarker) });
+  }
+
+  async sendPromptInternal(prompt, onAccepted = null, completionMarker = createCompletionMarker()) {
     await this.checkpoint();
     const input = await this.findComposer();
     if (!input) throw new Error("The ChatGPT composer is no longer available.");
 
     const previousUserCount = await this.userMessageCount();
     const submittedPrompt = buildPromptWithCompletionMarker(prompt, completionMarker);
-    await input.fill(submittedPrompt);
+    await this.traceOperation("submission", "fill_composer", "Remplissage du champ de saisie", async () => {
+      await input.fill(submittedPrompt);
+      return "filled";
+    }, { characters: submittedPrompt.length, markerExpected: Boolean(completionMarker) });
 
     const selectors = [
       '[data-testid="send-button"]',
       'button[aria-label*="Send"]',
       'button[aria-label*="Envoyer"]'
     ];
-    let sent = false;
-
+    const sendProbe = [];
+    let sendButton = null;
     for (const selector of selectors) {
       const button = this.page.locator(selector).last();
-      if (
-        await button.count() &&
-        await button.isVisible().catch(() => false) &&
-        await button.isEnabled().catch(() => false)
-      ) {
-        await button.click();
-        sent = true;
-        break;
-      }
+      const count = await button.count().catch(() => 0);
+      const visible = count > 0 && await button.isVisible().catch(() => false);
+      const enabled = visible && await button.isEnabled().catch(() => false);
+      sendProbe.push({ selector, count, visible, enabled });
+      if (enabled) { sendButton = button; break; }
+    }
+    this.log({
+      type: "debug_operation", operationId: require("crypto").randomUUID(),
+      group: "submission", step: "locate_send_control", label: "Recherche du bouton Envoyer",
+      phase: "sampled", status: sendButton ? "found" : "fallback", durationMs: 0,
+      details: { attempts: sendProbe, selected: sendButton ? sendProbe.find(item => item.enabled).selector : "Enter" }
+    });
+    if (sendButton) {
+      await this.traceOperation("submission", "click_send_button", "Activation du bouton Envoyer", async () => {
+        await sendButton.click();
+        return true;
+      }, { selector: sendProbe.find(item => item.enabled).selector });
+    } else {
+      await this.traceOperation("submission", "press_enter", "Envoi avec la touche Entrée (solution de repli)", async () => {
+        await input.press("Enter");
+        return true;
+      }, { reason: "Aucun bouton Envoyer visible et activé", attempts: sendProbe });
     }
 
-    if (!sent) await input.press("Enter");
-
-    const deadline = Date.now() + 15000;
-    while (Date.now() < deadline) {
-      await this.checkpoint();
-      const currentUserCount = await this.userMessageCount();
-      if (currentUserCount > previousUserCount) {
-        this.log({ type: "prompt_submitted", characters: submittedPrompt.length });
-        if (typeof onAccepted === "function") await onAccepted();
-        return;
+    await this.traceOperation("submission", "confirm_prompt_acceptance", "Vérification de l’acceptation du prompt", async () => {
+      const deadline = Date.now() + 15000;
+      let currentUserCount = previousUserCount;
+      while (Date.now() < deadline) {
+        await this.checkpoint();
+        currentUserCount = await this.userMessageCount();
+        if (currentUserCount > previousUserCount) {
+          this.log({ type: "prompt_submitted", characters: submittedPrompt.length, previousUserCount, currentUserCount });
+          if (typeof onAccepted === "function") await onAccepted();
+          return "accepted_by_user_message";
+        }
+        const remaining = await this.composerText(input);
+        if (!remaining.trim()) {
+          this.log({ type: "prompt_submission_cleared", characters: submittedPrompt.length, previousUserCount, currentUserCount });
+          if (typeof onAccepted === "function") await onAccepted();
+          return "accepted_by_composer_clear";
+        }
+        await this.wait(300);
       }
-      const remaining = await this.composerText(input);
-      if (!remaining.trim()) {
-        this.log({ type: "prompt_submission_cleared", characters: submittedPrompt.length });
-        if (typeof onAccepted === "function") await onAccepted();
-        return;
-      }
-      await this.wait(300);
-    }
-
-    throw new Error("Could not confirm that ChatGPT accepted the prompt. Inspect the browser before trying again.");
+      throw new Error("Could not confirm that ChatGPT accepted the prompt. Inspect the browser before trying again.");
+    }, { previousUserCount, timeoutMs: 15000 });
   }
 
   async isGenerating() {
@@ -611,7 +699,11 @@ class AutomationRunner {
     return currentCandidates.some(text => text && !previousCandidates.has(text));
   }
 
-  async waitForCompletion(baseline, completionMarker = null) {
+    async waitForCompletion(baseline, completionMarker = null) {
+    return this.traceOperation("response", "wait_for_completion", "Attente et validation de la réponse ChatGPT", () => this.waitForCompletionInternal(baseline, completionMarker), { markerExpected: Boolean(completionMarker), baselineMessageCount: baseline && baseline.count || 0, baselineTextLength: baseline && baseline.text ? baseline.text.length : 0 });
+  }
+
+  async waitForCompletionInternal(baseline, completionMarker = null) {
     const cfg = this.state.settings;
     const responseStartedAt = Date.now();
     this.reportProgress("chatgpt_response_wait", "Attente de la fin de la réponse ChatGPT. Le navigateur reste surveillé.");
@@ -646,6 +738,37 @@ class AutomationRunner {
         const debugNow = Date.now();
         if (debugNow - (this.lastResponseDebugAt || 0) >= 2000) {
           this.lastResponseDebugAt = debugNow;
+          const domDetails = {
+            elapsedMs: debugNow - responseStartedAt,
+            selectedDomSource: snapshot.selectedSource || null,
+            selectorCounts: snapshot.selectorCounts || {},
+            assistantMessageCount: snapshot.count,
+            assistantMessageId: snapshot.id,
+            responseTextLength: text.length,
+            mainTextLength: snapshot.mainTextLength || 0,
+            bodyTextLength: snapshot.bodyTextLength || 0,
+            composerTextLength: snapshot.composerTextLength || 0,
+            frameCount: snapshot.frameCount,
+            snapshotDurationMs: snapshot.snapshotDurationMs,
+            probeErrors: snapshot.probeErrors || [],
+            candidateCount: (snapshot.markerTexts || []).length,
+            candidateLengths: (snapshot.markerTexts || []).map(candidate => ({ source: candidate.source, length: candidate.text.length })),
+            pageTitle: snapshot.pageTitle || "",
+            pageUrl: this.page && !this.page.isClosed() ? this.page.url() : null
+          };
+          this.log({
+            type: "debug_operation", operationId: require("crypto").randomUUID(),
+            group: "dom", step: "read_assistant_dom", label: "Lecture du DOM et extraction des candidats",
+            phase: "sampled", status: text.length ? "content_found" : "empty",
+            durationMs: snapshot.snapshotDurationMs || 0, details: domDetails
+          });
+          this.log({
+            type: "debug_operation", operationId: require("crypto").randomUUID(),
+            group: "response", step: "evaluate_response_state", label: "Évaluation de l’état de la réponse",
+            phase: "sampled", status: markerMatch ? "marker_found" : (newResponse ? "new_response_without_marker" : "no_new_response"),
+            durationMs: 0,
+            details: { generating, generationIndicatorObserved: observedGeneration, newResponse, stableChecks, markerFound: Boolean(markerMatch), markerStableChecks, markerExpected: Boolean(completionMarker), responseTextLength: text.length }
+          });
           this.log({
             type: "response_debug_snapshot",
             elapsedMs: debugNow - responseStartedAt,
@@ -868,6 +991,13 @@ class AutomationRunner {
             this.reportProgress("chatgpt_submission", "Envoi de l'instruction " + (i + 1) + "/" + this.state.queue.length + ".");
             const baseline = await this.assistantSnapshot();
             this.log({ type: "response_debug_baseline", itemId: item.id, completionMarker: null, assistantMessageCount: baseline.count, responseTextLength: baseline.text.length, selectedDomSource: baseline.selectedSource, selectorCounts: baseline.selectorCounts, mainTextLength: baseline.mainTextLength, bodyTextLength: baseline.bodyTextLength, composerTextLength: baseline.composerTextLength, pageTitle: baseline.pageTitle, pageUrl: baseline.pageUrl, frameCount: baseline.frameCount, probeErrors: baseline.probeErrors });
+            this.log({
+              type: "debug_operation", operationId: require("crypto").randomUUID(),
+              group: "dom", step: "capture_baseline", label: "Capture du DOM de référence avant envoi",
+              phase: "sampled", status: baseline.text.length ? "baseline_captured" : "baseline_empty",
+              durationMs: baseline.snapshotDurationMs || 0,
+              details: { assistantMessageCount: baseline.count, responseTextLength: baseline.text.length, selectorCounts: baseline.selectorCounts, selectedDomSource: baseline.selectedSource, mainTextLength: baseline.mainTextLength, bodyTextLength: baseline.bodyTextLength, composerTextLength: baseline.composerTextLength, pageTitle: baseline.pageTitle, pageUrl: baseline.pageUrl, frameCount: baseline.frameCount, probeErrors: baseline.probeErrors }
+            });
             item.execution = {
               phase: "submitting",
               completionMarker: createCompletionMarker(),
