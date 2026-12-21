@@ -539,7 +539,7 @@ function buildChatgptDebugOperations(events) {
   const samples = [];
   for (const event of [...(events || [])].reverse()) {
     if (!event || event.type !== "debug_operation") continue;
-    const id = event.operationId || (event.group + ":" + event.step + ":" + (event.at || Math.random()));
+    const id = event.operationId || (event.group + ":" + event.step + ":" + (event.at || "unknown"));
     if (event.phase === "sampled") {
       samples.push({
         id, group: event.group || "other", step: event.step || "sample",
