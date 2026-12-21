@@ -2123,7 +2123,7 @@ function normalizeChatConversationUrl(value) {
     if (!["chatgpt.com", "chat.openai.com"].includes(parsed.hostname.toLowerCase())) return "";
     parsed.search = "";
     parsed.hash = "";
-    return parsed.origin + (parsed.pathname.replace(/\\/$/, "") || "/");
+    return parsed.origin + (parsed.pathname.replace(/\/$/, "") || "/");
   } catch { return ""; }
 }
 
