@@ -87,7 +87,7 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 
 
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
-  assert.ok(html.includes('<script src="/app.js?v=dom-probe-1"></script>'));
+  assert.ok(html.includes('<script src="/app.js?v=operation-groups-2"></script>'));
 });
 
 
@@ -111,4 +111,24 @@ test("ChatGPT diagnostics expose page-wide DOM probes, composer, frames and prob
   assert.ok(html.includes('id="chatgptDebugProbe"'));
   assert.ok(app.includes("probe.selectorCounts"));
   assert.ok(app.includes("probeErrors"));
+});
+
+
+test("ChatGPT debug is compartmentalized into independent operation groups with durations and details", () => {
+  const automation = fs.readFileSync(path.join(root, "src", "automation.js"), "utf8");
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  for (const step of ["connect_extension", "select_shared_tab", "wait_for_composer", "fill_composer", "locate_send_control", "confirm_prompt_acceptance", "wait_for_completion", "read_assistant_dom", "evaluate_response_state", "resume_existing_prompt"]) {
+    assert.ok(automation.includes('"'+step+'"'), "Missing operation trace: " + step);
+  }
+  assert.ok(automation.includes("async traceOperation("));
+  assert.ok(server.includes("const operations = parsedEvents.filter(event => event.type === \"debug_operation\")"));
+  assert.ok(server.includes("operationCount: operations.length"));
+  assert.ok(html.includes('id="chatgptDebugOperations"'));
+  for (const group of ["browser", "tab", "composer", "submission", "dom", "response", "recovery"]) {
+    assert.ok(app.includes('["'+group+'"'), "Missing rendered debug compartment: " + group);
+  }
+  assert.ok(app.includes("function buildChatgptDebugOperations"));
+  assert.ok(app.includes("function renderChatgptOperationGroups"));
+  assert.ok(app.includes("durationMs"));
+  assert.ok(app.includes("Erreur de cette opération"));
 });
