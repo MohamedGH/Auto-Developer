@@ -416,7 +416,7 @@
     <section class="panel chatgpt-debug-panel">
       <div class="section-head">
         <div><div class="eyebrow">LIVE DIAGNOSTICS</div><h2>ChatGPT response debug</h2><p>Each operation is isolated by stage, with start/end time, duration, result, technical details and its own error.</p></div>
-        <div class="section-actions"><span id="chatgptDebugUpdated" class="history-meta">Not refreshed yet</span><button class="secondary" id="refreshChatgptDebugBtn">Refresh debug</button></div>
+        <div class="section-actions"><span id="chatgptDebugUpdated" class="history-meta">Not refreshed yet</span><button class="secondary" id="refreshChatgptDebugBtn">Refresh debug</button><button class="secondary danger" id="clearChatgptDebugBtn" title="Clear only ChatGPT debug traces">Clear debug</button></div>
       </div>
       <details class="chatgpt-debug-events" open>
         <summary>Detailed operations · grouped by stage</summary>
@@ -443,6 +443,6 @@
     </footer>
   </main>
 
-  <script src="/app.js?v=operation-groups-2"></script>
+  <script src="/app.js?v=clear-debug-1"></script>
 </body>
 </html>
