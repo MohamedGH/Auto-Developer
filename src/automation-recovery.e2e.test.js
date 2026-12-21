@@ -239,5 +239,14 @@ test("end-to-end: resumes a marked ChatGPT answer after browser disconnection wi
   assert.equal(restoredState.featureProject.planStatus, "ready");
   assert.ok(events.some(event => event.type === "response_detected" &&
     event.completionSignal === "explicit_marker"));
+  const operationEvents = events.filter(event => event.type === "debug_operation");
+  assert.ok(operationEvents.some(event => event.step === "send_prompt" && event.phase === "started"));
+  assert.ok(operationEvents.some(event => event.step === "fill_composer" && event.phase === "finished"));
+  assert.ok(operationEvents.some(event => event.step === "locate_send_control" && event.phase === "sampled"));
+  assert.ok(operationEvents.some(event => event.step === "confirm_prompt_acceptance" && event.phase === "finished"));
+  assert.ok(operationEvents.some(event => event.step === "wait_for_completion" && event.phase === "finished"));
+  assert.ok(operationEvents.some(event => event.step === "capture_baseline" && event.group === "dom"));
+  assert.ok(operationEvents.filter(event => event.type === "debug_operation")
+    .every(event => event.operationId && event.group && event.step && event.label));
   assert.ok(events.some(event => event.type === "feature_resume_response_reused") === false);
 });
