@@ -114,6 +114,11 @@ class FakePage {
     return CONVERSATION_URL;
   }
 
+  // Match the Playwright Page API used by assistantSnapshot() diagnostics.
+  async title() {
+    return "ChatGPT — conversation de test";
+  }
+
   submitCurrentPrompt() {
     const shared = this.shared;
     const prompt = shared.composerValue;
