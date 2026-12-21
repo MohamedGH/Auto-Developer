@@ -179,15 +179,14 @@ test("rejects unsupported extension browser channels", async () => {
 test("composer discovery supports the current ChatGPT prompt textarea id and semantic contenteditables", () => {
   const automation = require("./automation");
   const source = fs.readFileSync(require.resolve("./automation"), "utf8");
-  assert.match(source, /'\\[data-testid="prompt-textarea"\\]'/);
-  assert.match(source, /'div\\[contenteditable="true"\\]\\[data-testid\\]'/);
-  assert.match(source, /'textarea\\[placeholder\\]'/);
-  assert.match(source, /'\\[contenteditable="true"\\]\\[role="textbox"\\]'/);
+  assert.match(source, /'\[data-testid="prompt-textarea"\]'/);
+  assert.match(source, /'div\[contenteditable="true"\]\[data-testid\]'/);
+  assert.match(source, /'textarea\[placeholder\]'/);
+  assert.match(source, /'\[contenteditable="true"\]\[role="textbox"\]'/);
   assert.match(source, /pageInfo/);
   assert.match(source, /Composer probe:/);
   assert.equal(typeof automation.AutomationRunner, "function");
 });
-
 test("beginRun clears a previous stop request before a new operation", async () => {
   const { runner } = createRunner({ contexts: () => [], close: async () => {}, on() {} });
   runner.stop();
