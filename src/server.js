@@ -1928,7 +1928,7 @@ app.post("/api/diagnostics/chatgpt/clear", (_req, res) => {
   }
 });
 
-app.get("/api/diagnostics/chatgpt", (_req, res) => {
+app.get("/api/diagnostics/chatgpt", (req, res) => {
   try {
     const rows = fs.existsSync(HISTORY_FILE)
       ? fs.readFileSync(HISTORY_FILE, "utf8").split(/\r?\n/).filter(Boolean)
@@ -1940,19 +1940,24 @@ app.get("/api/diagnostics/chatgpt", (_req, res) => {
       "runner_error", "prompt_error", "browser_extension_connected", "browser_ready",
       "browser_extension_tab_selected", "prompt_submission_checkpointed"
     ]);
+    const full = req.query.full === "1";
     const clearedAt = readChatgptDebugClearedAt();
     const clearedAtMs = clearedAt ? Date.parse(clearedAt) : 0;
-    const parsedEvents = rows.slice(-1500).reverse().map(line => {
+    const parsedEvents = rows.slice(full ? 0 : -1500).reverse().map(line => {
       try { return JSON.parse(line); } catch { return null; }
     }).filter(event => event && (!clearedAtMs || Date.parse(event.at || 0) >= clearedAtMs));
-    const operations = parsedEvents.filter(event => event.type === "debug_operation").slice(0, 240);
-    const events = parsedEvents.filter(event => relevantTypes.has(event.type)).slice(0, 100);
+    const allOperations = parsedEvents.filter(event => event.type === "debug_operation");
+    const allDiagnosticEvents = parsedEvents.filter(event => relevantTypes.has(event.type));
+    const operations = full ? allOperations : allOperations.slice(0, 240);
+    const events = full ? allDiagnosticEvents : allDiagnosticEvents.slice(0, 100);
     const current = state.queue.find(item => ["running", "interrupted", "error"].includes(item.status)) ||
       state.queue[Math.max(0, Math.min(state.currentIndex, state.queue.length - 1))] || null;
     const execution = current && current.execution || {};
     res.json({
       capturedAt: new Date().toISOString(),
       debugClearedAt: clearedAt,
+      exportMode: full ? "full" : "recent",
+      diagnosticEventCount: events.length,
       appStatus: state.status,
       browserStatus: state.browserStatus,
       browserMode: state.browserMode,
