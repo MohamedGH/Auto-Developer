@@ -175,6 +175,17 @@ test("rejects unsupported extension browser channels", async () => {
   await assert.rejects(() => runner.openBrowserExtension("firefox"), /supported Chromium browser/i);
 });
 
+test("composer discovery supports the current ChatGPT prompt textarea id and semantic contenteditables", () => {
+  const automation = require("./automation");
+  const source = fs.readFileSync(require.resolve("./automation"), "utf8");
+  assert.match(source, /'#prompt-textarea'/);
+  assert.match(source, /'main form \\[contenteditable="true"\\]\\[role="textbox"\\]'/);
+  assert.match(source, /'\\[contenteditable="true"\\]\\[data-placeholder\\]'/);
+  assert.match(source, /pageInfo/);
+  assert.match(source, /Composer probe:/);
+  assert.equal(typeof automation.AutomationRunner, "function");
+});
+
 test("beginRun clears a previous stop request before a new operation", async () => {
   const { runner } = createRunner({ contexts: () => [], close: async () => {}, on() {} });
   runner.stop();
