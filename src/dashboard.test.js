@@ -51,3 +51,14 @@ test("ChatGPT response polling includes a stable-text fallback for a stale gener
   assert.match(automation, /generatingGraceChecks = Math\.max\(cfg\.stableChecks \* 3, 10\)/);
   assert.match(automation, /completionFallbackUsed: generating/);
 });
+
+
+test("ChatGPT automation sends a unique explicit completion marker and does not use stability as a new-request completion signal", () => {
+  const automation = fs.readFileSync(path.join(root, "src", "automation.js"), "utf8");
+  const completion = fs.readFileSync(path.join(root, "src", "response-completion.js"), "utf8");
+  assert.match(automation, /completionMarker: createCompletionMarker\(\)/);
+  assert.match(automation, /waitForCompletion\(baseline, completionMarker\)/);
+  assert.match(automation, /extractCompletedResponse\(text, completionMarker\)/);
+  assert.match(automation, /legacy_stability_fallback/);
+  assert.match(completion, /append this exact marker as the final line/);
+});

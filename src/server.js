@@ -366,7 +366,8 @@ async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) 
       ciRepairAttemptsCompleted: repairsCompleted,
       ciRepairPushedAt: new Date().toISOString(),
       ciRepairResponse: null,
-      ciRepairBaseline: null
+      ciRepairBaseline: null,
+        ciRepairCompletionMarker: null
     });
     addCiHistory({ status: "repair_pushed", attempt: repairsCompleted, commit: currentReceipt.commit });
     persist();
@@ -442,10 +443,11 @@ async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) 
 
     activeRunner.reportProgress("github_ci_repair", "GitHub Actions a échoué. ChatGPT diagnostique les logs et pousse un correctif (" + attempt + "/3).");
     const repairResponse = await activeRunner.generateRepairResponse(repairPrompt, {
-      onPrepared: baseline => persistCiCheckpoint("ci_repair_submitting", {
+      onPrepared: (baseline, completionMarker) => persistCiCheckpoint("ci_repair_submitting", {
         ciRepairAttempt: attempt,
         ciRepairFailedCommit: failedCommit,
         ciRepairBaseline: baseline,
+        ciRepairCompletionMarker: completionMarker,
         ciRepairPromptPreparedAt: new Date().toISOString()
       }),
       onAccepted: () => persistCiCheckpoint("ci_repair_submitted", {
@@ -469,7 +471,8 @@ async function verifyFeatureGithubPush({ item, receipt, runner: activeRunner }) 
       ciRepairAttemptsCompleted: repairsCompleted,
       ciRepairPushedAt: new Date().toISOString(),
       ciRepairResponse: null,
-      ciRepairBaseline: null
+      ciRepairBaseline: null,
+        ciRepairCompletionMarker: null
     });
     addCiHistory({
       status: "repair_pushed",

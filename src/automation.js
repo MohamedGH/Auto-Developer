@@ -5,7 +5,7 @@ const { parseStructuredFindings } = require("./analysis");
 const { extractUnifiedPatch } = require("./fix-pipeline");
 const { extractGithubPushReceipt } = require("./features");
 const { getFeatureResumeAction, isFeatureCiCheckpointPhase } = require("./feature-resume");
-const { shouldAcceptStableResponse } = require("./response-completion");
+const { shouldAcceptStableResponse, createCompletionMarker, buildPromptWithCompletionMarker, extractCompletedResponse } = require("./response-completion");
 
 function normalizeCdpEndpoint(value) {
   const input = String(value || "").trim();
@@ -420,13 +420,14 @@ class AutomationRunner {
     return this.page.locator('[data-message-author-role="user"]').count().catch(() => 0);
   }
 
-  async sendPrompt(prompt, onAccepted = null) {
+  async sendPrompt(prompt, onAccepted = null, completionMarker = createCompletionMarker()) {
     await this.checkpoint();
     const input = await this.findComposer();
     if (!input) throw new Error("The ChatGPT composer is no longer available.");
 
     const previousUserCount = await this.userMessageCount();
-    await input.fill(prompt);
+    const submittedPrompt = buildPromptWithCompletionMarker(prompt, completionMarker);
+    await input.fill(submittedPrompt);
 
     const selectors = [
       '[data-testid="send-button"]',
@@ -455,13 +456,13 @@ class AutomationRunner {
       await this.checkpoint();
       const currentUserCount = await this.userMessageCount();
       if (currentUserCount > previousUserCount) {
-        this.log({ type: "prompt_submitted", characters: prompt.length });
+        this.log({ type: "prompt_submitted", characters: submittedPrompt.length });
         if (typeof onAccepted === "function") await onAccepted();
         return;
       }
       const remaining = await this.composerText(input);
       if (!remaining.trim()) {
-        this.log({ type: "prompt_submission_cleared", characters: prompt.length });
+        this.log({ type: "prompt_submission_cleared", characters: submittedPrompt.length });
         if (typeof onAccepted === "function") await onAccepted();
         return;
       }
@@ -515,7 +516,7 @@ class AutomationRunner {
     return Boolean(snapshot.text && snapshot.text !== baseline.text);
   }
 
-  async waitForCompletion(baseline) {
+  async waitForCompletion(baseline, completionMarker = null) {
     const cfg = this.state.settings;
     const responseStartedAt = Date.now();
     this.reportProgress("chatgpt_response_wait", "Attente de la fin de la réponse ChatGPT. Le navigateur reste surveillé.");
@@ -540,20 +541,39 @@ class AutomationRunner {
       }
       previousText = text;
 
-      const generatingGraceChecks = Math.max(cfg.stableChecks * 3, 10);
-      if (newResponse && text && shouldAcceptStableResponse({
-        generating,
-        stableChecks,
-        requiredStableChecks: cfg.stableChecks,
-        generatingGraceChecks
-      })) {
-        this.log({
-          type: "response_detected",
+      if (completionMarker) {
+        const completedText = newResponse && text
+          ? extractCompletedResponse(text, completionMarker)
+          : null;
+        if (completedText !== null) {
+          this.log({
+            type: "response_detected",
+            completionSignal: "explicit_marker",
+            completionMarker,
+            stableChecks,
+            generationIndicatorObserved: observedGeneration
+          });
+          return completedText;
+        }
+      } else {
+        // Compatibility path for responses submitted by older app versions,
+        // whose persisted execution state has no explicit completion marker.
+        const generatingGraceChecks = Math.max(cfg.stableChecks * 3, 10);
+        if (newResponse && text && shouldAcceptStableResponse({
+          generating,
           stableChecks,
-          generationIndicatorObserved: observedGeneration,
-          completionFallbackUsed: generating
-        });
-        return text;
+          requiredStableChecks: cfg.stableChecks,
+          generatingGraceChecks
+        })) {
+          this.log({
+            type: "response_detected",
+            completionSignal: "legacy_stability_fallback",
+            stableChecks,
+            generationIndicatorObserved: observedGeneration,
+            completionFallbackUsed: generating
+          });
+          return text;
+        }
       }
 
       if (Date.now() - (this.lastProgressPersistAt || 0) >= 5000) {
@@ -562,7 +582,9 @@ class AutomationRunner {
       await this.wait(cfg.stableIntervalMs);
     }
 
-    throw new Error("Timed out waiting for ChatGPT to finish. Inspect the browser before retrying; the prompt may already have been submitted.");
+    throw new Error(completionMarker
+      ? "Timed out waiting for ChatGPT completion marker " + completionMarker + ". The response was not accepted as complete; inspect the conversation before retrying."
+      : "Timed out waiting for ChatGPT to finish. Inspect the browser before retrying; the prompt may already have been submitted.");
   }
 
   async generateRepairResponse(prompt, lifecycle = {}) {
@@ -571,11 +593,12 @@ class AutomationRunner {
       throw new Error("Open ChatGPT, sign in, and select the target conversation before starting automatic repair.");
     }
     const baseline = await this.assistantSnapshot();
-    if (typeof lifecycle.onPrepared === "function") await lifecycle.onPrepared(baseline);
+    const completionMarker = createCompletionMarker();
+    if (typeof lifecycle.onPrepared === "function") await lifecycle.onPrepared(baseline, completionMarker);
     await this.sendPrompt(prompt, async () => {
       if (typeof lifecycle.onAccepted === "function") await lifecycle.onAccepted();
-    });
-    const response = await this.waitForCompletion(baseline);
+    }, completionMarker);
+    const response = await this.waitForCompletion(baseline, completionMarker);
     if (typeof lifecycle.onResponse === "function") await lifecycle.onResponse(response);
     return response;
   }
@@ -662,7 +685,7 @@ class AutomationRunner {
             this.log({ type: "feature_resume_response_reused", itemId: item.id, phase: item.execution.phase });
           } else if (wasInterrupted && resumeAction === "recover_response") {
             this.reportProgress("resume_chatgpt_response", "Prompt déjà envoyé : récupération de la réponse sans nouvel envoi.");
-            response = await this.waitForCompletion(item.execution.baseline);
+            response = await this.waitForCompletion(item.execution.baseline, item.execution.completionMarker || null);
             item.response = response;
             item.execution.phase = "response_received";
             item.execution.responseReceivedAt = new Date().toISOString();
@@ -671,7 +694,7 @@ class AutomationRunner {
             this.persist();
           } else if (wasInterrupted && resumeAction === "recover_ci_repair_response") {
             this.reportProgress("resume_ci_repair_response", "Correctif CI déjà envoyé : récupération de sa réponse sans renvoyer le prompt.");
-            const repairResponse = await this.waitForCompletion(item.execution.ciRepairBaseline);
+            const repairResponse = await this.waitForCompletion(item.execution.ciRepairBaseline, item.execution.ciRepairCompletionMarker || null);
             item.execution.ciRepairResponse = String(repairResponse || "").slice(0, 40000);
             item.execution.phase = "ci_repair_response_received";
             item.execution.ciRepairResponseReceivedAt = new Date().toISOString();
@@ -681,6 +704,7 @@ class AutomationRunner {
             const baseline = await this.assistantSnapshot();
             item.execution = {
               phase: "submitting",
+              completionMarker: createCompletionMarker(),
               baseline,
               promptFingerprint: require("crypto").createHash("sha256").update(String(item.text || "")).digest("hex"),
               preparedAt: new Date().toISOString(),
@@ -694,8 +718,8 @@ class AutomationRunner {
               if (this.state.featureProject) this.state.featureProject.chatConversationUrl = this.page.url();
               this.persist();
               this.log({ type: "prompt_submission_checkpointed", itemId: item.id, index: i + 1 });
-            });
-            response = await this.waitForCompletion(baseline);
+            }, item.execution.completionMarker);
+            response = await this.waitForCompletion(baseline, item.execution.completionMarker);
             item.response = response;
             item.execution.phase = "response_received";
             item.execution.responseReceivedAt = new Date().toISOString();
