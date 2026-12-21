@@ -23,6 +23,7 @@ const HOST = "127.0.0.1";
 const DATA_DIR = path.join(__dirname, "..", "data");
 const STATE_FILE = path.join(DATA_DIR, "state.json");
 const HISTORY_FILE = path.join(DATA_DIR, "history.jsonl");
+const CHATGPT_DEBUG_CLEAR_FILE = path.join(DATA_DIR, "chatgpt-debug-clear.json");
 const DEFAULT_SETTINGS = {
   responseTimeoutMs: 300000,
   stableChecks: 4,
@@ -229,6 +230,23 @@ function persist() {
 
 // Write the normalized/recovered state immediately so a second restart is deterministic.
 persist();
+
+function readChatgptDebugClearedAt() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(CHATGPT_DEBUG_CLEAR_FILE, "utf8"));
+    return typeof saved.clearedAt === "string" ? saved.clearedAt : null;
+  } catch {
+    return null;
+  }
+}
+
+function markChatgptDebugClearedAt() {
+  const clearedAt = new Date().toISOString();
+  const temporaryFile = CHATGPT_DEBUG_CLEAR_FILE + ".tmp";
+  fs.writeFileSync(temporaryFile, JSON.stringify({ clearedAt }) + "\n", "utf8");
+  fs.renameSync(temporaryFile, CHATGPT_DEBUG_CLEAR_FILE);
+  return clearedAt;
+}
 
 function log(event) {
   const entry = { at: new Date().toISOString(), ...event };
@@ -1895,6 +1913,21 @@ app.post("/api/history/clear", (_req, res) => {
   }
 });
 
+app.post("/api/diagnostics/chatgpt/clear", (_req, res) => {
+  try {
+    const clearedAt = markChatgptDebugClearedAt();
+    log({ type: "chatgpt_debug_cleared", clearedAt });
+    res.json({
+      cleared: true,
+      clearedAt,
+      auditTrailPreserved: true,
+      message: "ChatGPT diagnostics cleared. The AUDIT TRAIL and task queue were not modified."
+    });
+  } catch (error) {
+    res.status(500).json({ error: "Unable to clear ChatGPT diagnostics: " + error.message });
+  }
+});
+
 app.get("/api/diagnostics/chatgpt", (_req, res) => {
   try {
     const rows = fs.existsSync(HISTORY_FILE)
@@ -1907,9 +1940,11 @@ app.get("/api/diagnostics/chatgpt", (_req, res) => {
       "runner_error", "prompt_error", "browser_extension_connected", "browser_ready",
       "browser_extension_tab_selected", "prompt_submission_checkpointed"
     ]);
+    const clearedAt = readChatgptDebugClearedAt();
+    const clearedAtMs = clearedAt ? Date.parse(clearedAt) : 0;
     const parsedEvents = rows.slice(-1500).reverse().map(line => {
       try { return JSON.parse(line); } catch { return null; }
-    }).filter(Boolean);
+    }).filter(event => event && (!clearedAtMs || Date.parse(event.at || 0) >= clearedAtMs));
     const operations = parsedEvents.filter(event => event.type === "debug_operation").slice(0, 240);
     const events = parsedEvents.filter(event => relevantTypes.has(event.type)).slice(0, 100);
     const current = state.queue.find(item => ["running", "interrupted", "error"].includes(item.status)) ||
@@ -1917,6 +1952,7 @@ app.get("/api/diagnostics/chatgpt", (_req, res) => {
     const execution = current && current.execution || {};
     res.json({
       capturedAt: new Date().toISOString(),
+      debugClearedAt: clearedAt,
       appStatus: state.status,
       browserStatus: state.browserStatus,
       browserMode: state.browserMode,
