@@ -87,7 +87,7 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 
 
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
-  assert.ok(html.includes('<script src="/app.js?v=clear-debug-1"></script>'));
+  assert.ok(html.includes('<script src="/app.js?v=copy-full-debug-1"></script>'));
 });
 
 
@@ -149,4 +149,21 @@ test("Clear debug button clears only the ChatGPT diagnostics view and preserves 
   const clearRoute = server.slice(routeStart, routeEnd);
   assert.equal(clearRoute.includes("HISTORY_FILE"), false, "Clear debug must not rewrite or truncate AUDIT TRAIL.");
   assert.equal(clearRoute.includes("state.queue"), false, "Clear debug must not mutate the task queue.");
+});
+
+
+test("Copy full debug exports every ChatGPT diagnostic operation since Clear debug without AUDIT TRAIL", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  assert.ok(html.includes('id="copyChatgptDebugBtn"'));
+  assert.ok(app.includes('api("/api/diagnostics/chatgpt?full=1")'));
+  assert.ok(app.includes("function copyDebugText") || app.includes("async function copyDebugText"));
+  assert.ok(app.includes("navigator.clipboard.writeText(text)"));
+  assert.ok(app.includes("JSON.stringify(report, null, 2)"));
+  assert.ok(app.includes("data.operationCount"));
+  assert.ok(server.includes('const full = req.query.full === "1"'));
+  assert.ok(server.includes("rows.slice(full ? 0 : -1500)"));
+  assert.ok(server.includes("const operations = full ? allOperations : allOperations.slice(0, 240)"));
+  assert.ok(server.includes("const events = full ? allDiagnosticEvents : allDiagnosticEvents.slice(0, 100)"));
+  assert.ok(server.includes("readChatgptDebugClearedAt()"));
+  assert.ok(app.includes('"AUDIT TRAIL"'));
 });
