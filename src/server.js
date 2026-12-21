@@ -1927,7 +1927,7 @@ app.post("/api/diagnostics/chatgpt/clear", (_req, res) => {
       "prompt_submission_checkpointed"
     ]);
     const existingRows = fs.existsSync(HISTORY_FILE)
-      ? fs.readFileSync(HISTORY_FILE, "utf8").split(/\\r?\\n/).filter(Boolean)
+      ? fs.readFileSync(HISTORY_FILE, "utf8").split(/\r?\n/).filter(Boolean)
       : [];
     const retainedRows = [];
     let removedCount = 0;
@@ -1944,7 +1944,7 @@ app.post("/api/diagnostics/chatgpt/clear", (_req, res) => {
       retainedRows.push(row);
     }
     const temporaryHistory = HISTORY_FILE + ".clear.tmp";
-    fs.writeFileSync(temporaryHistory, retainedRows.length ? retainedRows.join("\\n") + "\\n" : "", "utf8");
+    fs.writeFileSync(temporaryHistory, retainedRows.length ? retainedRows.join("\n") + "\n" : "", "utf8");
     fs.renameSync(temporaryHistory, HISTORY_FILE);
 
     const clearedAt = markChatgptDebugClearedAt();
