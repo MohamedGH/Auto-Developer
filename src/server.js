@@ -1904,11 +1904,14 @@ app.get("/api/diagnostics/chatgpt", (_req, res) => {
       "response_debug_baseline", "response_debug_snapshot", "response_debug_timeout", "response_marker_observed",
       "response_detected", "prompt_submitted", "prompt_submission_cleared",
       "browser_disconnected", "browser_attached", "browser_tab_selected",
-      "runner_error", "prompt_error", "browser_extension_connected", "browser_ready", "browser_tab_selected", "browser_extension_tab_selected", "prompt_submitted", "prompt_submission_cleared"
+      "runner_error", "prompt_error", "browser_extension_connected", "browser_ready",
+      "browser_extension_tab_selected", "prompt_submission_checkpointed"
     ]);
-    const events = rows.slice(-1000).reverse().map(line => {
+    const parsedEvents = rows.slice(-1500).reverse().map(line => {
       try { return JSON.parse(line); } catch { return null; }
-    }).filter(event => event && relevantTypes.has(event.type)).slice(0, 100);
+    }).filter(Boolean);
+    const operations = parsedEvents.filter(event => event.type === "debug_operation").slice(0, 240);
+    const events = parsedEvents.filter(event => relevantTypes.has(event.type)).slice(0, 100);
     const current = state.queue.find(item => ["running", "interrupted", "error"].includes(item.status)) ||
       state.queue[Math.max(0, Math.min(state.currentIndex, state.queue.length - 1))] || null;
     const execution = current && current.execution || {};
@@ -1918,6 +1921,8 @@ app.get("/api/diagnostics/chatgpt", (_req, res) => {
       browserStatus: state.browserStatus,
       browserMode: state.browserMode,
       lastError: state.lastError,
+      operationCount: operations.length,
+      operations,
       task: current ? {
         id: current.id,
         label: current.label || current.kind || "Instruction",
