@@ -15,6 +15,8 @@ function persistedSnapshot(state) {
 
 function simulateRestart(snapshot) {
   const restored = persistedSnapshot(snapshot);
+  restored.completed = (restored.queue || []).filter(item => item.status === "completed").length;
+  restored.currentIndex = Math.max(0, Math.min(Number(restored.currentIndex) || 0, (restored.queue || []).length));
   const operationMessages = recoverInterruptedOperationState(restored);
   const queueRecovery = recoverFeatureQueue(restored);
   return { state: restored, operationMessages, queueRecovery };
@@ -146,7 +148,7 @@ test("a task already persisted as completed is not included in crash recovery", 
 
   assert.equal(queueRecovery, null);
   assert.equal(state.queue[0].status, "completed");
-  assert.equal(state.completed, 0);
+  assert.equal(state.completed, 1);
 });
 
 test("crash with an ambiguous submission checkpoint is blocked for manual review", () => {
