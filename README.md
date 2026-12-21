@@ -297,3 +297,7 @@ Connectez le navigateur via Playwright Extension ou CDP, détectez les conversat
 Le tableau de bord affiche séparément chaque conversation et le nombre de commandes terminées. Pause, reprise et arrêt agissent sur tous les workers. Les réponses et statuts sont recopiés dans la file principale et sauvegardés.
 
 Après un redémarrage, chaque worker est marqué comme interrompu. Après reconnexion au même navigateur, **Resume interrupted conversations** retrouve chaque onglet par son URL de conversation, puis réconcilie les checkpoints avant de continuer. Un prompt déjà soumis n'est pas renvoyé ; une soumission ambiguë reste bloquée pour vérification manuelle. Les tâches Feature Development et les pipelines spécialisés ne sont pas distribués en parallèle, afin d'éviter le partage concurrent d'un même dépôt ou d'un même contexte d'analyse.
+
+## Correctif de sauvegarde Windows (v1.25.1)
+
+La rotation de la sauvegarde `state.json.bak` synchronise désormais la copie temporaire avec un descripteur ouvert en lecture/écriture. Sous Windows, `fsyncSync` peut renvoyer `EPERM` sur un descripteur ouvert en lecture seule, ce qui empêchait le démarrage du serveur après la première rotation de sauvegarde. Un test de non-régression vérifie le mode du descripteur et l'exécution effective de la synchronisation.

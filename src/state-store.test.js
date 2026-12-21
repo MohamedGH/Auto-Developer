@@ -104,3 +104,38 @@ test("rejects invalid prompt entries and invalid settings objects", () => {
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("opens backup copies read-write before flushing them (Windows fsync compatibility)", () => {
+  const directory = temporaryStateDir();
+  const file = path.join(directory, "state.json");
+  const originalOpenSync = fs.openSync;
+  const originalFsyncSync = fs.fsyncSync;
+  const backupDescriptors = new Set();
+  const backupModes = [];
+  let backupFlushes = 0;
+
+  fs.openSync = function (target, flags, ...args) {
+    const descriptor = originalOpenSync.call(fs, target, flags, ...args);
+    if (typeof target === "string" && path.basename(target).startsWith("state.json.bak.tmp-")) {
+      backupDescriptors.add(descriptor);
+      backupModes.push(flags);
+    }
+    return descriptor;
+  };
+  fs.fsyncSync = function (descriptor) {
+    if (backupDescriptors.has(descriptor)) backupFlushes += 1;
+    return originalFsyncSync.call(fs, descriptor);
+  };
+
+  try {
+    writeJsonAtomic(file, { revision: 1 });
+    writeJsonAtomic(file, { revision: 2 });
+    assert.deepEqual(backupModes, ["r+"]);
+    assert.equal(backupFlushes, 1);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file + ".bak", "utf8")), { revision: 1 });
+  } finally {
+    fs.openSync = originalOpenSync;
+    fs.fsyncSync = originalFsyncSync;
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});

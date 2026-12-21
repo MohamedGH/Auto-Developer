@@ -102,7 +102,8 @@ function writeJsonAtomic(filePath, value) {
       try {
         parseStateFile(filePath);
         fs.copyFileSync(filePath, backupTemporary);
-        const backupDescriptor = fs.openSync(backupTemporary, "r");
+        // Windows requires write access on the handle passed to FlushFileBuffers/fsync.
+        const backupDescriptor = fs.openSync(backupTemporary, "r+");
         try { fs.fsyncSync(backupDescriptor); } finally { fs.closeSync(backupDescriptor); }
         replaceFile(backupTemporary, backupPath);
       } catch (error) {

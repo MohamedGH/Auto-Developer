@@ -1,6 +1,6 @@
 {
   "name": "auto-developer-windows",
-  "version": "1.25.0",
+  "version": "1.25.1",
   "private": true,
   "description": "Crash-safe ChatGPT automation with resumable multi-conversation parallel prompt queues",
   "main": "src/server.js",
