@@ -153,7 +153,13 @@ class AutomationRunner {
       const result = await execute();
       const resultDetails = {};
       if (typeof result === "string") resultDetails.responseLength = result.length;
-      else if (Array.isArray(result)) resultDetails.resultCount = result.length;
+      else if (Array.isArray(result)) {
+        resultDetails.resultCount = result.length;
+        resultDetails.tabs = result.slice(0, 30).map(tab => ({
+          contextIndex: tab.contextIndex, pageIndex: tab.pageIndex,
+          title: String(tab.title || "").slice(0, 180), url: String(tab.url || "").slice(0, 500)
+        }));
+      }
       else if (result && typeof result === "object") {
         if (typeof result.url === "string") resultDetails.url = result.url;
         if (typeof result.title === "string") resultDetails.title = result.title;
@@ -567,10 +573,18 @@ class AutomationRunner {
       'button[aria-label*="Stop streaming"]',
       'button[aria-label*="Arrêter"]'
     ];
+    const attempts = [];
     for (const selector of selectors) {
       const button = this.page.locator(selector).last();
-      if (await button.count() && await button.isVisible().catch(() => false)) return true;
+      const count = await button.count().catch(() => 0);
+      const visible = count > 0 && await button.isVisible().catch(() => false);
+      attempts.push({ selector, count, visible });
+      if (visible) {
+        this.lastGenerationProbe = { attempts, generating: true, matchedSelector: selector };
+        return true;
+      }
     }
+    this.lastGenerationProbe = { attempts, generating: false, matchedSelector: null };
     return false;
   }
 
@@ -767,7 +781,7 @@ class AutomationRunner {
             group: "response", step: "evaluate_response_state", label: "Évaluation de l’état de la réponse",
             phase: "sampled", status: markerMatch ? "marker_found" : (newResponse ? "new_response_without_marker" : "no_new_response"),
             durationMs: 0,
-            details: { generating, generationIndicatorObserved: observedGeneration, newResponse, stableChecks, markerFound: Boolean(markerMatch), markerStableChecks, markerExpected: Boolean(completionMarker), responseTextLength: text.length }
+            details: { generating, generationIndicatorObserved: observedGeneration, generationProbe: this.lastGenerationProbe || null, newResponse, stableChecks, markerFound: Boolean(markerMatch), markerStableChecks, markerExpected: Boolean(completionMarker), responseTextLength: text.length }
           });
           this.log({
             type: "response_debug_snapshot",
