@@ -1901,10 +1901,10 @@ app.get("/api/diagnostics/chatgpt", (_req, res) => {
       ? fs.readFileSync(HISTORY_FILE, "utf8").split(/\r?\n/).filter(Boolean)
       : [];
     const relevantTypes = new Set([
-      "response_debug_snapshot", "response_debug_timeout", "response_marker_observed",
+      "response_debug_baseline", "response_debug_snapshot", "response_debug_timeout", "response_marker_observed",
       "response_detected", "prompt_submitted", "prompt_submission_cleared",
       "browser_disconnected", "browser_attached", "browser_tab_selected",
-      "runner_error", "prompt_error"
+      "runner_error", "prompt_error", "browser_extension_connected", "browser_ready", "browser_tab_selected", "browser_extension_tab_selected", "prompt_submitted", "prompt_submission_cleared"
     ]);
     const events = rows.slice(-1000).reverse().map(line => {
       try { return JSON.parse(line); } catch { return null; }
