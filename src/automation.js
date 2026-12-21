@@ -303,29 +303,50 @@ class AutomationRunner {
   }
 
   async findComposer() {
+    // ChatGPT has changed the composer markup several times. Prefer its stable
+    // id/test id, then semantic textbox/contenteditable variants.
     const selectors = [
+      '#prompt-textarea',
       '[data-testid="prompt-textarea"]',
+      'main form [contenteditable="true"][role="textbox"]',
+      'main [contenteditable="true"][role="textbox"]',
+      'footer [contenteditable="true"]',
+      '[contenteditable="true"][data-placeholder]',
       'div[contenteditable="true"][data-testid]',
+      '[contenteditable="true"][role="textbox"]',
       'textarea[placeholder]',
-      'textarea',
-      '[contenteditable="true"][role="textbox"]'
+      'textarea'
     ];
     const attempts = [];
+    let pageInfo = {};
+    try {
+      pageInfo = await this.page.evaluate(() => ({
+        url: location.href,
+        title: document.title,
+        readyState: document.readyState,
+        hasMain: Boolean(document.querySelector("main")),
+        hasLoginForm: Boolean(document.querySelector('input[type="password"], form[action*="login"], form[action*="auth"]'))
+      }));
+    } catch (error) {
+      pageInfo.probeError = String(error && error.message || error).slice(0, 240);
+    }
+
     for (const selector of selectors) {
       try {
         const locator = this.page.locator(selector).first();
         const count = await locator.count();
         const visible = count > 0 && await locator.isVisible().catch(() => false);
-        attempts.push({ selector, count, visible });
-        if (visible) {
-          this.lastComposerProbe = { attempts, selectedSelector: selector, found: true };
+        const enabled = visible && await locator.isEnabled().catch(() => false);
+        attempts.push({ selector, count, visible, enabled });
+        if (visible && enabled) {
+          this.lastComposerProbe = { attempts, selectedSelector: selector, found: true, pageInfo };
           return locator;
         }
       } catch (error) {
-        attempts.push({ selector, count: null, visible: false, error: String(error.message || error).slice(0, 240) });
+        attempts.push({ selector, count: null, visible: false, enabled: false, error: String(error.message || error).slice(0, 240) });
       }
     }
-    this.lastComposerProbe = { attempts, selectedSelector: null, found: false };
+    this.lastComposerProbe = { attempts, selectedSelector: null, found: false, pageInfo };
     return null;
   }
 
@@ -341,7 +362,16 @@ class AutomationRunner {
       if (composer) return composer;
       await sleep(750);
     }
-    throw new Error("ChatGPT message composer was not found. Sign in normally and check that chatgpt.com has finished loading.");
+    const probe = this.lastComposerProbe || {};
+    const pageInfo = probe.pageInfo || {};
+    const pageUrl = String(pageInfo.url || (this.page && !this.page.isClosed() ? this.page.url() : ""));
+    if (!/https?:\\/\\/(chatgpt\\.com|chat\\.openai\\.com)(\\/|$)/i.test(pageUrl)) {
+      throw new Error("The selected tab is not a ChatGPT conversation. Select an open chatgpt.com tab, then retry. Current page: " + (pageUrl || "unknown") + ".");
+    }
+    if (pageInfo.hasLoginForm) {
+      throw new Error("ChatGPT is showing a sign-in form. Sign in in the selected browser tab, wait for the conversation to load, then retry.");
+    }
+    throw new Error("ChatGPT is open but its message composer is not ready. Wait until the conversation finishes loading, click the message box once, then retry. Composer probe: " + JSON.stringify(probe).slice(0, 1800));
   }
 
     async listBrowserTabs(endpoint) {
