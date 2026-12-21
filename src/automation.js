@@ -40,7 +40,7 @@ function normalizeExtensionChannel(channel) {
 
 function normalizeExtensionProfileDirectory(profileDirectory) {
   const value = String(profileDirectory || "Default").trim() || "Default";
-  if (value === "." || value === ".." || /[\\\\/:*?"<>|]/.test(value) || /[\\u0000-\\u001f]/.test(value)) {
+  if (value === "." || value === ".." || /[\\\/:*?"<>|]/.test(value) || /[\u0000-\u001f]/.test(value)) {
     throw new Error("Enter only the Chrome profile folder name shown at chrome://version, for example Default or Profile 1.");
   }
   if (value.length > 80) {
