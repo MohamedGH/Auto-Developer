@@ -93,6 +93,20 @@ class FakeLocator {
   }
 }
 
+class FakeFrame {
+  constructor(shared) {
+    this.shared = shared;
+  }
+
+  url() { return this.shared.frameUrl || CONVERSATION_URL; }
+  name() { return this.shared.frameName || ""; }
+
+  async evaluate(_callback, marker) {
+    assert.equal(marker, this.shared.expectedMarker);
+    return this.shared.frameScanResult;
+  }
+}
+
 class FakePage {
   constructor(shared) {
     this.shared = shared;
@@ -108,6 +122,14 @@ class FakePage {
 
   isClosed() {
     return this.closed;
+  }
+
+  frames() {
+    return this.shared.fakeFrames || [];
+  }
+
+  mainFrame() {
+    return this.shared.mainFrame || null;
   }
 
   url() {
@@ -249,4 +271,76 @@ test("end-to-end: resumes a marked ChatGPT answer after browser disconnection wi
   assert.ok(operationEvents.filter(event => event.type === "debug_operation")
     .every(event => event.operationId && event.group && event.step && event.label));
   assert.ok(events.some(event => event.type === "feature_resume_response_reused") === false);
+});
+
+
+test("finds the completion marker in generic DOM text nodes when ChatGPT message selectors are absent", async () => {
+  const marker = "AUTO_DEV_DONE_0123456789ABCDEF0123456789ABCDEF";
+  const shared = {
+    expectedMarker: marker,
+    frameUrl: CONVERSATION_URL,
+    frameScanResult: {
+      scannedTextNodes: 84,
+      occurrenceCount: 2,
+      hits: [
+        { ancestors: [{ text: "User prompt and instructions " + marker, depth: 0, tag: "p", messageRole: "user", role: "", testId: "", className: "" }] },
+        { ancestors: [{ text: "Réponse récupérée depuis un conteneur DOM générique.\n" + marker, depth: 0, tag: "div", messageRole: "", role: "", testId: "", className: "" }] }
+      ]
+    }
+  };
+  shared.fakeFrames = [new FakeFrame(shared)];
+  const runner = new AutomationRunner({ state: createState(), persist: () => {}, log: () => {} });
+  runner.page = new FakePage(shared);
+
+  const result = await runner.findCompletionMarkerInFrames(marker);
+
+  assert.equal(result.diagnostic.frameCount, 1);
+  assert.equal(result.diagnostic.occurrenceCount, 2);
+  assert.equal(result.diagnostic.matched, true);
+  assert.match(result.match.response, /^Réponse récupérée depuis un conteneur DOM générique\./);
+});
+
+test("does not mistake the marker in the submitted user prompt for a completed assistant answer", async () => {
+  const marker = "AUTO_DEV_DONE_FEDCBA9876543210FEDCBA9876543210";
+  const shared = {
+    expectedMarker: marker,
+    frameScanResult: {
+      scannedTextNodes: 42,
+      occurrenceCount: 1,
+      hits: [
+        { ancestors: [{ text: "User prompt only " + marker, depth: 0, tag: "p", messageRole: "", role: "", testId: "", className: "" }] }
+      ]
+    }
+  };
+  shared.fakeFrames = [new FakeFrame(shared)];
+  const runner = new AutomationRunner({ state: createState(), persist: () => {}, log: () => {} });
+  runner.page = new FakePage(shared);
+
+  const result = await runner.findCompletionMarkerInFrames(marker);
+
+  assert.equal(result.match, null);
+  assert.equal(result.diagnostic.matched, false);
+  assert.equal(result.diagnostic.rejectionReason, "single_marker_occurrence_not_confirmed_as_assistant");
+});
+
+test("accepts a single rendered marker when the DOM explicitly identifies its ancestor as assistant content", async () => {
+  const marker = "AUTO_DEV_DONE_11111111111111111111111111111111";
+  const shared = {
+    expectedMarker: marker,
+    frameScanResult: {
+      scannedTextNodes: 18,
+      occurrenceCount: 1,
+      hits: [
+        { ancestors: [{ text: "Réponse ChatGPT identifiée explicitement.\n" + marker, depth: 0, tag: "div", messageRole: "assistant", role: "", testId: "", className: "" }] }
+      ]
+    }
+  };
+  shared.fakeFrames = [new FakeFrame(shared)];
+  const runner = new AutomationRunner({ state: createState(), persist: () => {}, log: () => {} });
+  runner.page = new FakePage(shared);
+
+  const result = await runner.findCompletionMarkerInFrames(marker);
+
+  assert.equal(result.diagnostic.matched, true);
+  assert.equal(result.match.response, "Réponse ChatGPT identifiée explicitement.");
 });
