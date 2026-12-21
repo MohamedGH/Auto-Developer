@@ -703,6 +703,140 @@ class AutomationRunner {
     };
   }
 
+  async findCompletionMarkerInFrames(marker) {
+    const diagnostic = {
+      frameCount: 0,
+      occurrenceCount: 0,
+      scannedTextNodes: 0,
+      frames: [],
+      matched: false,
+      matchSource: null,
+      rejectionReason: null
+    };
+    if (!marker || !this.page || typeof this.page.frames !== "function") {
+      diagnostic.rejectionReason = "frame_scanning_unavailable";
+      return { match: null, diagnostic };
+    }
+
+    const frames = this.page.frames();
+    diagnostic.frameCount = frames.length;
+    const allHits = [];
+    for (let frameIndex = 0; frameIndex < frames.length; frameIndex++) {
+      const frame = frames[frameIndex];
+      let frameUrl = "";
+      let frameName = "";
+      try { frameUrl = frame.url(); } catch {}
+      try { frameName = frame.name(); } catch {}
+      try {
+        const scan = await frame.evaluate(expectedMarker => {
+          const root = document.body;
+          if (!root) return { scannedTextNodes: 0, occurrenceCount: 0, hits: [] };
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          const hits = [];
+          let scannedTextNodes = 0;
+          let node;
+          while ((node = walker.nextNode()) && scannedTextNodes < 40000) {
+            scannedTextNodes++;
+            const value = String(node.nodeValue || "");
+            let offset = 0;
+            while (offset < value.length) {
+              const foundAt = value.indexOf(expectedMarker, offset);
+              if (foundAt < 0) break;
+              const ancestors = [];
+              let element = node.parentElement;
+              let depth = 0;
+              while (element && depth < 12) {
+                const text = String(element.innerText || element.textContent || "");
+                if (text.includes(expectedMarker)) {
+                  const className = typeof element.className === "string" ? element.className : "";
+                  ancestors.push({
+                    text,
+                    depth,
+                    tag: String(element.tagName || "").toLowerCase(),
+                    role: element.getAttribute("role") || "",
+                    testId: element.getAttribute("data-testid") || "",
+                    messageRole: element.getAttribute("data-message-author-role") || "",
+                    messageId: element.getAttribute("data-message-id") || "",
+                    ariaLabel: element.getAttribute("aria-label") || "",
+                    id: element.id || "",
+                    className: className.slice(0, 180),
+                    textLength: text.length
+                  });
+                }
+                element = element.parentElement;
+                depth++;
+              }
+              hits.push({ ancestors });
+              offset = foundAt + expectedMarker.length;
+              if (hits.length >= 30) break;
+            }
+            if (hits.length >= 30) break;
+          }
+          return { scannedTextNodes, occurrenceCount: hits.length, hits };
+        }, marker);
+        const frameSummary = {
+          index: frameIndex,
+          mainFrame: Boolean(this.page.mainFrame && frame === this.page.mainFrame()),
+          name: frameName,
+          url: frameUrl,
+          scannedTextNodes: scan.scannedTextNodes || 0,
+          occurrenceCount: scan.occurrenceCount || 0,
+          hits: (scan.hits || []).slice(0, 8).map(hit => ({
+            ancestors: (hit.ancestors || []).slice(0, 8).map(item => ({
+              depth: item.depth, tag: item.tag, role: item.role,
+              testId: item.testId, messageRole: item.messageRole,
+              messageId: item.messageId, ariaLabel: item.ariaLabel,
+              id: item.id, className: item.className, textLength: item.textLength
+            }))
+          }))
+        };
+        diagnostic.scannedTextNodes += frameSummary.scannedTextNodes;
+        diagnostic.occurrenceCount += frameSummary.occurrenceCount;
+        diagnostic.frames.push(frameSummary);
+        for (const hit of scan.hits || []) {
+          allHits.push({ frameIndex, frameUrl, frameName, ancestors: hit.ancestors || [] });
+        }
+      } catch (error) {
+        diagnostic.frames.push({
+          index: frameIndex, mainFrame: Boolean(this.page.mainFrame && frame === this.page.mainFrame()),
+          name: frameName, url: frameUrl, scannedTextNodes: 0, occurrenceCount: 0,
+          error: String(error.message || error).slice(0, 500), hits: []
+        });
+      }
+    }
+
+    const hasAssistantIdentity = hit => (hit.ancestors || []).some(ancestor =>
+      String(ancestor.messageRole || "").toLowerCase() === "assistant" ||
+      /assistant/i.test(String(ancestor.role || "")) ||
+      /assistant/i.test(String(ancestor.testId || "")) ||
+      /assistant/i.test(String(ancestor.className || ""))
+    );
+    const explicitAssistantHits = allHits.filter(hasAssistantIdentity);
+    const chosenHit = explicitAssistantHits.length
+      ? explicitAssistantHits[explicitAssistantHits.length - 1]
+      : diagnostic.occurrenceCount >= 2 ? allHits[allHits.length - 1] : null;
+
+    if (!chosenHit) {
+      diagnostic.rejectionReason = diagnostic.occurrenceCount === 0
+        ? "marker_not_present_in_any_frame"
+        : "single_marker_occurrence_not_confirmed_as_assistant";
+      return { match: null, diagnostic };
+    }
+
+    const candidates = chosenHit.ancestors.map(ancestor => ({
+      source: "frame[" + chosenHit.frameIndex + "]." + ancestor.tag +
+        (ancestor.testId ? "[" + ancestor.testId + "]" : "") +
+        (ancestor.id ? "#" + ancestor.id : "") +
+        ".depth" + ancestor.depth,
+      text: ancestor.text
+    }));
+    const match = findCompletionInCandidates(candidates, marker);
+    diagnostic.matched = Boolean(match);
+    diagnostic.matchSource = match ? match.candidateSource : null;
+    diagnostic.rejectionReason = match ? null : "marker_found_but_no_assistant_container_with_preceding_response";
+    return { match, diagnostic };
+  }
+
   isNewResponse(snapshot, baseline) {
     if (snapshot.count > baseline.count) return true;
     if (snapshot.id && baseline.id && snapshot.id !== baseline.id) return true;
