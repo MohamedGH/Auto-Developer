@@ -92,10 +92,12 @@
       <label for="parallelTabsSelect">Conversations used simultaneously
         <select id="parallelTabsSelect" multiple size="6" disabled><option value="">Connect a browser or detect ChatGPT tabs first</option></select>
       </label>
+      <p id="parallelSelectionFeedback" class="parallel-feedback info" role="status" aria-live="polite">0 conversations selected. Select at least 2 distinct ChatGPT conversations.</p>
       <div class="parallel-actions">
         <button class="primary" id="startParallelBtn" disabled>Start in parallel</button>
         <button class="secondary" id="resumeParallelBtn" hidden disabled>Resume interrupted conversations</button>
       </div>
+      <p id="parallelActionFeedback" class="parallel-feedback" role="status" aria-live="polite">Waiting to start.</p>
       <div id="parallelRunSummary" class="parallel-run-summary"><div class="empty-state">No parallel execution yet. Load a prompt queue and select multiple ChatGPT conversations.</div></div>
       <p class="browser-attach-help">Maximum 8 simultaneous conversations. Each tab processes its assigned prompts sequentially. Feature Development, repair pipelines and GitHub push operations remain in their dedicated workflow.</p>
     </section>
