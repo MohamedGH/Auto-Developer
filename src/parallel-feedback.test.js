@@ -1,0 +1,37 @@
+"use strict";
+
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const html = fs.readFileSync(path.join(__dirname, "../public/index.html"), "utf8");
+const app = fs.readFileSync(path.join(__dirname, "../public/app.js"), "utf8");
+const css = fs.readFileSync(path.join(__dirname, "../public/style.css"), "utf8");
+
+test("multi-chat exposes accessible live feedback for selection and start results", () => {
+  assert.match(html, /id="parallelSelectionFeedback"[^>]*role="status"[^>]*aria-live="polite"/);
+  assert.match(html, /id="parallelActionFeedback"[^>]*role="status"[^>]*aria-live="polite"/);
+});
+
+test("multi-chat selection feedback updates on every selection change", () => {
+  assert.match(app, /\$\("parallelTabsSelect"\)\.addEventListener\("change", updateParallelSelectionFeedback\)/);
+  assert.match(app, /Select at least 2 distinct conversations/);
+  assert.match(app, /Load at least 2 pending prompts/);
+  assert.match(app, /Connect the browser first/);
+  assert.match(app, /Ready to start/);
+});
+
+test("starting multi-chat reports progress, per-conversation assignments and failures", () => {
+  assert.match(app, /Starting parallel execution/);
+  assert.match(app, /Parallel execution started successfully/);
+  assert.match(app, /itemIds \|\| \[\]\)\.length \+ " prompt\(s\)"/);
+  assert.match(app, /Start failed:/);
+  assert.match(app, /No parallel run was confirmed/);
+});
+
+test("multi-chat feedback has distinct informational, success and error states", () => {
+  assert.match(css, /\.parallel-feedback\.info/);
+  assert.match(css, /\.parallel-feedback\.success/);
+  assert.match(css, /\.parallel-feedback\.error/);
+});
