@@ -393,7 +393,7 @@ test("Playwright scenario 2: detects only ChatGPT URLs and preserves selected co
   const initialTabs = [
     DEFAULT_TABS[0],
     { contextIndex: 0, pageIndex: 1, title: "Duplicate Alpha", url: "https://chatgpt.com/c/alpha?model=auto" },
-    DEFAULT_TABS[1],
+    { ...DEFAULT_TABS[1], pageIndex: 2 },
     { contextIndex: 0, pageIndex: 3, title: "Unrelated", url: "https://example.com/" }
   ];
   await detectTabs(initialTabs);
