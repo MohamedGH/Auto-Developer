@@ -51,6 +51,7 @@ test("parallel start keeps the validated Playwright page references through asyn
 
 test("parallel start submits the detected tab URL so the server can reject stale tab indexes", () => {
   const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");
+  const html = fs.readFileSync(path.join(root, "public", "index.html"), "utf8");
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
   const parallel = fs.readFileSync(path.join(root, "src", "parallel-execution.js"), "utf8");
   assert.ok(app.includes("expectedUrl: detectedTab && detectedTab.url ||"));
@@ -69,7 +70,7 @@ test("parallel stopped runs can resume and retry resets the associated worker fo
   assert.ok(parallelResume.includes('["completed", "pending", "interrupted"].includes(item.status)'));
   assert.ok(retryRoute.includes('parallelWorker.status = "interrupted"'));
   assert.ok(app.includes('["interrupted", "stopped", "error"].includes(run.status)'));
-  assert.ok(app.includes("Resume interrupted or failed conversations"));
+  assert.ok(html.includes("Resume interrupted or failed conversations"));
 });
 
 test("parallel worker checkpoints persist the current ChatGPT conversation URL for safe recovery", () => {
