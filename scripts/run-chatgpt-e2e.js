@@ -425,7 +425,7 @@ async function main() {
     console.log("Page B : " + secondPreparation.snapshot.url);
 
     if (process.argv.includes("--navigation-only")) {
-      console.log("\\nSUCCÈS NAVIGATION : ChatGPT a été ouvert dans Chromium ; la page d’arrivée a été inspectée et une nouvelle conversation a été demandée lorsque nécessaire.");
+      console.log("\nSUCCÈS NAVIGATION : ChatGPT a été ouvert dans Chromium ; la page d’arrivée a été inspectée et une nouvelle conversation a été demandée lorsque nécessaire.");
       console.log("Champ de message A : " + (firstPreparation.ready ? "visible" : "non visible"));
       console.log("Champ de message B : " + (secondPreparation.ready ? "visible" : "non visible"));
       return;
