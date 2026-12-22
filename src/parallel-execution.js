@@ -34,7 +34,7 @@ function normalizeParallelTabs(tabs) {
     seenIndexes.add(key);
     const normalizedUrl = normalizeChatConversationUrl(tab.url);
     if (!normalizedUrl) {
-      throw new Error("L'URL de la conversation " + (index + 1) + " doit être une adresse HTTPS valide de chatgpt.com ou chat.openai.com, sans identifiants ni port personnalisé.");
+      throw new Error("L'onglet sélectionné n'est pas une conversation ChatGPT valide : utilisez une adresse HTTPS valide sur chatgpt.com ou chat.openai.com, sans identifiants ni port personnalisé.");
     }
     if (seenUrls.has(normalizedUrl)) throw new Error("La même conversation ChatGPT est ouverte dans plusieurs onglets sélectionnés. Choisissez des conversations distinctes.");
     seenUrls.add(normalizedUrl);

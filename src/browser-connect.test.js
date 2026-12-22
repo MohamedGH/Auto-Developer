@@ -219,10 +219,7 @@ test("rechecks the live ChatGPT origin while waiting for its composer", async ()
   const { runner } = createRunner({ contexts: () => [], close: async () => {}, on() {} });
   let currentUrl = "https://chatgpt.com/c/123";
   runner.page = { url: () => currentUrl, isClosed: () => false };
-  runner.checkpoint = async () => {};
-  runner.findComposer = async () => {
-    currentUrl = "https://example.com/";
-    return null;
-  };
+  runner.checkpoint = async () => { currentUrl = "https://example.com/"; };
+  runner.findComposer = async () => null;
   await assert.rejects(() => runner.waitForComposerInternal(100), /left the secure ChatGPT origin/i);
 });

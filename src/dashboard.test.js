@@ -94,7 +94,7 @@ test("parallel worker checkpoints persist the current ChatGPT conversation URL f
   const parallel = fs.readFileSync(path.join(root, "src", "parallel-execution.js"), "utf8");
   assert.ok(server.includes("refreshParallelWorkerConversationUrl(record, worker.page.url())"));
   assert.ok(parallel.includes("record.tab.url = normalizedUrl"));
-  assert.ok(parallel.includes('["chatgpt.com", "chat.openai.com"]'));
+  assert.ok(parallel.includes('require("./chatgpt-url")'));
 });
 
 test("parallel start scopes the completion counter and preflight failures leave accurate resumable worker states", () => {
