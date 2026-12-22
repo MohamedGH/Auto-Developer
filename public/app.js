@@ -516,6 +516,9 @@ function updateParallelSelectionFeedback() {
 function renderParallelRun(run) {
   const summary = $("parallelRunSummary");
   const resumeButton = $("resumeParallelBtn");
+  const pauseButton = $("pauseParallelBtn");
+  const resumePausedButton = $("resumePausedParallelBtn");
+  const stopButton = $("stopParallelBtn");
   const statusText = {
     starting: "Starting", running: "Running", paused: "Paused",
     stopping: "Stopping", interrupted: "Interrupted · resumable",
@@ -524,8 +527,10 @@ function renderParallelRun(run) {
   };
   if (!run) {
     summary.innerHTML = '<div class="empty-state">No parallel execution yet. Load a prompt queue and select multiple ChatGPT conversations.</div>';
-    resumeButton.hidden = true;
-    resumeButton.disabled = true;
+    for (const button of [resumeButton, pauseButton, resumePausedButton, stopButton]) {
+      button.hidden = true;
+      button.disabled = true;
+    }
     return;
   }
 
@@ -590,6 +595,12 @@ function renderParallelRun(run) {
     : hasFailedAssignedPrompts ? "Reset failed commands with Retry before resuming."
     : !browserConnected ? "Reconnect the same ChatGPT conversations before resuming."
     : "";
+  pauseButton.hidden = run.status !== "running";
+  pauseButton.disabled = parallelActionBusy || run.status !== "running";
+  resumePausedButton.hidden = run.status !== "paused";
+  resumePausedButton.disabled = parallelActionBusy || run.status !== "paused";
+  stopButton.hidden = !["running", "paused"].includes(run.status);
+  stopButton.disabled = parallelActionBusy || !["running", "paused"].includes(run.status);
 
   const actionFeedback = $("parallelActionFeedback");
   const actionStates = {
@@ -1059,6 +1070,30 @@ $("parallelTabsSelect").addEventListener("change", () => {
   updateParallelSelectionFeedback();
 });
 
+$("pauseParallelBtn").addEventListener("click", () => runParallelControl("/api/pause"));
+$("resumePausedParallelBtn").addEventListener("click", () => runParallelControl("/api/resume"));
+$("stopParallelBtn").addEventListener("click", () => runParallelControl("/api/stop",
+  "Arrêter toutes les conversations parallèles ? Les prompts en cours peuvent déjà avoir été envoyés."
+));
+
+async function runParallelControl(url, confirmation) {
+  if (parallelActionBusy) return;
+  if (confirmation && !confirm(confirmation)) return;
+  parallelActionBusy = true;
+  updateParallelSelectionFeedback();
+  try {
+    render(await api(url, {}));
+  } catch (error) {
+    $("parallelActionFeedback").className = "parallel-feedback error";
+    $("parallelActionFeedback").textContent = "Action failed: " + error.message;
+    setNotice(error.message, "error");
+    refreshState();
+  } finally {
+    parallelActionBusy = false;
+    updateParallelSelectionFeedback();
+  }
+}
+
 $("selectParallelTabsBtn").addEventListener("click", () => {
   const select = $("parallelTabsSelect");
   const usedUrls = new Set();
@@ -1082,6 +1117,7 @@ $("clearParallelTabsBtn").addEventListener("click", () => {
 });
 
 $("startParallelBtn").addEventListener("click", async () => {
+  if (parallelActionBusy) return;
   const tabs = Array.from($("parallelTabsSelect").selectedOptions).filter(option => option.value).map(option => {
     const [contextIndex, pageIndex] = option.value.split(":").map(Number);
     const detectedTab = detectedChatTabs.find(tab =>
@@ -1094,7 +1130,8 @@ $("startParallelBtn").addEventListener("click", async () => {
     updateParallelSelectionFeedback();
     return;
   }
-  $("startParallelBtn").disabled = true;
+  parallelActionBusy = true;
+  updateParallelSelectionFeedback();
   const actionFeedback = $("parallelActionFeedback");
   actionFeedback.textContent = "Starting parallel execution… Checking the selected tabs and distributing pending prompts.";
   actionFeedback.className = "parallel-feedback info";
@@ -1116,13 +1153,16 @@ $("startParallelBtn").addEventListener("click", async () => {
     setNotice(error.message, "error");
     refreshState();
   } finally {
+    parallelActionBusy = false;
     updateParallelSelectionFeedback();
   }
 });
 
 $("resumeParallelBtn").addEventListener("click", async () => {
+  if (parallelActionBusy) return;
   if (!confirm("Reprendre les conversations parallèles interrompues, arrêtées ou échouées ? Les commandes en échec doivent d'abord être réinitialisées avec Retry. Les réponses et prompts déjà enregistrés seront réconciliés sans renvoyer les demandes déjà soumises.")) return;
-  $("resumeParallelBtn").disabled = true;
+  parallelActionBusy = true;
+  updateParallelSelectionFeedback();
   try {
     render(await api("/api/parallel/resume", {}));
     setNotice("Reprise parallèle démarrée. Les conversations interrompues, arrêtées ou échouées reprennent leurs commandes non terminées.", "success");
@@ -1131,6 +1171,9 @@ $("resumeParallelBtn").addEventListener("click", async () => {
     $("parallelActionFeedback").textContent = "Resume failed: " + error.message;
     setNotice(error.message, "error");
     refreshState();
+  } finally {
+    parallelActionBusy = false;
+    updateParallelSelectionFeedback();
   }
 });
 

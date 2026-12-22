@@ -103,6 +103,9 @@
       <div class="parallel-actions">
         <button class="primary" id="startParallelBtn" disabled>Start in parallel</button>
         <button class="secondary" id="resumeParallelBtn" hidden disabled>Resume interrupted or failed conversations</button>
+        <button class="secondary" id="pauseParallelBtn" hidden disabled>Pause all chats</button>
+        <button class="secondary" id="resumePausedParallelBtn" hidden disabled>Resume paused chats</button>
+        <button class="danger" id="stopParallelBtn" hidden disabled>Stop all chats</button>
       </div>
       <p id="parallelActionFeedback" class="parallel-feedback" role="status" aria-live="polite">Waiting to start.</p>
       <div id="parallelRunSummary" class="parallel-run-summary"><div class="empty-state">No parallel execution yet. Load a prompt queue and select multiple ChatGPT conversations.</div></div>

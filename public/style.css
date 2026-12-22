@@ -296,3 +296,17 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   .parallel-selection-toolbar button{flex:1}
   .parallel-selected-count{width:100%;margin:2px 0 0}
 }
+
+
+/* Multi-Chat direct controls */
+.parallel-actions button{min-height:40px}
+.parallel-actions button[hidden]{display:none}
+.parallel-worker{display:grid;align-content:start;gap:4px}
+.parallel-worker-head .task-status{white-space:nowrap}
+.parallel-overview b{margin-left:auto;color:#b8c5ff;font-size:12px}
+.parallel-recovery{overflow-wrap:anywhere}
+@media(max-width:650px){
+  .parallel-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .parallel-actions button{width:100%;margin:0}
+  .parallel-actions #startParallelBtn,.parallel-actions #resumeParallelBtn{grid-column:1/-1}
+}
