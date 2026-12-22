@@ -37,7 +37,7 @@ function isTrustedLocalRequest(request, expectedPort = 3210) {
     const origin = new URL(String(originValue));
     if (origin.protocol !== "http:" || origin.username || origin.password ||
         origin.pathname !== "/" || origin.search || origin.hash ||
-        !LOCAL_HOSTS.has(origin.hostname.toLowerCase().replace(/\\.$/, "")) ||
+        !LOCAL_HOSTS.has(origin.hostname.toLowerCase()) ||
         Number(origin.port || 80) !== port) {
       return false;
     }

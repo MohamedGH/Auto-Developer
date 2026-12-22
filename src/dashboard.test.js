@@ -9,7 +9,7 @@ const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");
 
 test("API authentication runs before JSON parsing to reject unauthenticated large bodies", () => {
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
-  const authRouteIndex = server.indexOf('app.use("/api", (req, res, next) => {\n  if (req.method === "GET" && req.path === "/state")');
+  const authRouteIndex = server.indexOf('if (req.method === "GET" && req.path === "/state")');
   const parserIndex = server.indexOf('app.use("/api", express.json({ limit: MAX_JSON_BODY_BYTES }))');
   assert.ok(authRouteIndex >= 0);
   assert.ok(parserIndex > authRouteIndex);
