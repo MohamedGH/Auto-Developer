@@ -72,6 +72,14 @@ test("parallel start scopes the completion counter and preflight failures leave 
   assert.ok(parallelResume.includes("entry.record.lastError = error.message"));
 });
 
+test("replacing the prompt queue clears stale parallel-run and feature-recovery state", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const queueRoute = server.slice(server.indexOf('app.post("/api/queue"'), server.indexOf('app.post("/api/settings"'));
+  assert.ok(queueRoute.includes("state.queue = clean"));
+  assert.ok(queueRoute.includes("state.parallelRun = null"));
+  assert.ok(queueRoute.includes("state.featureRecovery = null"));
+});
+
 test("AUDIT TRAIL exposes a confirmed clear-history action backed by the local API", () => {
   assert.ok(html.includes('id="clearHistoryBtn"'));
   assert.ok(app.includes('api("/api/history/clear", {})'));

@@ -2047,6 +2047,8 @@ app.post("/api/queue", (req, res) => {
   }
 
   state.queue = clean;
+  state.parallelRun = null;
+  state.featureRecovery = null;
   state.currentIndex = 0;
   state.completed = 0;
   state.currentPrompt = null;
