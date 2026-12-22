@@ -65,11 +65,11 @@ test("parallel stopped runs can resume and retry resets the associated worker fo
   const parallelResume = server.slice(server.indexOf('app.post("/api/parallel/resume"'), server.indexOf('app.post("/api/start"'));
   const retryRoute = server.slice(server.indexOf('app.post("/api/retry"'), server.indexOf('app.get("/api/report"'));
   assert.ok(parallelStart.includes('["interrupted", "stopped", "error"].includes(state.parallelRun.status)'));
-  assert.ok(parallelResume.includes('["interrupted", "stopped"].includes(parallelRun.status)'));
+  assert.ok(parallelResume.includes('["interrupted", "stopped", "error"].includes(parallelRun.status)'));
   assert.ok(parallelResume.includes('["completed", "pending", "interrupted"].includes(item.status)'));
   assert.ok(retryRoute.includes('parallelWorker.status = "interrupted"'));
-  assert.ok(app.includes('["interrupted", "stopped"].includes(run.status)'));
-  assert.ok(app.includes("Resume interrupted conversations"));
+  assert.ok(app.includes('["interrupted", "stopped", "error"].includes(run.status)'));
+  assert.ok(app.includes("Resume interrupted or failed conversations"));
 });
 
 test("parallel worker checkpoints persist the current ChatGPT conversation URL for safe recovery", () => {
