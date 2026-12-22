@@ -439,7 +439,7 @@ function renderParallelRun(run) {
   const resumeButton = $("resumeParallelBtn");
   const statusText = {
     starting: "Starting", running: "Running", paused: "Paused", stopping: "Stopping",
-    interrupted: "Interrupted · resumable", completed: "Completed", error: "Failed", stopped: "Stopped"
+    interrupted: "Interrupted · resumable", completed: "Completed", error: "Failed · reset commands to resume", stopped: "Stopped · resumable"
   };
   if (!run) {
     summary.innerHTML = '<div class="empty-state">No parallel execution yet. Load a prompt queue and select multiple ChatGPT conversations.</div>';
@@ -448,6 +448,12 @@ function renderParallelRun(run) {
     return;
   }
   const workers = Array.isArray(run.workers) ? run.workers : [];
+  const assignedPromptIds = new Set(workers.flatMap(worker =>
+    Array.isArray(worker.itemIds) ? worker.itemIds.map(String) : []
+  ));
+  const failedAssignedPrompts = (lastState && Array.isArray(lastState.queue) ? lastState.queue : [])
+    .filter(item => assignedPromptIds.has(String(item.id)) && ["error", "needs_review"].includes(item.status));
+  const hasFailedAssignedPrompts = failedAssignedPrompts.length > 0;
   summary.innerHTML =
     '<div class="parallel-overview"><strong>' + escapeHtml(run.completed || 0) + ' / ' + escapeHtml(run.promptCount || 0) +
     '</strong><span>prompts completed · ' + escapeHtml(run.concurrency || workers.length) + ' conversations</span></div>' +
@@ -464,13 +470,17 @@ function renderParallelRun(run) {
         '</div></article>';
     }).join("") + '</div>' +
     (run.recoveryMessage ? '<p class="parallel-recovery">' + escapeHtml(run.recoveryMessage) + '</p>' : '') +
-    (run.failed ? '<p class="parallel-recovery">Failed commands: ' + escapeHtml(run.failed) + '</p>' : '');
+    (run.failed ? '<p class="parallel-recovery">Failed commands: ' + escapeHtml(run.failed) + '</p>' : '') +
+    (hasFailedAssignedPrompts ? '<p class="parallel-recovery">Reset failed commands with Retry before resuming this run.</p>' : '');
   const browserConnected = lastState && ["ready", "selecting"].includes(lastState.browserStatus) &&
     ["extension", "attached"].includes(lastState.browserMode);
   const resumableStatus = ["interrupted", "stopped", "error"].includes(run.status);
   resumeButton.hidden = !resumableStatus;
-  resumeButton.disabled = !resumableStatus || !browserConnected ||
+  resumeButton.disabled = !resumableStatus || !browserConnected || hasFailedAssignedPrompts ||
     ["running", "paused", "stopping"].includes(lastState && lastState.status);
+  resumeButton.title = hasFailedAssignedPrompts
+    ? "Reset failed commands with Retry before resuming."
+    : "";
 }
 
 function render(state) {
@@ -960,11 +970,11 @@ $("startParallelBtn").addEventListener("click", async () => {
 });
 
 $("resumeParallelBtn").addEventListener("click", async () => {
-  if (!confirm("Reprendre les conversations parallèles interrompues ? Les réponses et prompts déjà enregistrés seront réconciliés sans renvoyer les demandes déjà soumises.")) return;
+  if (!confirm("Reprendre les conversations parallèles interrompues, arrêtées ou échouées ? Les commandes en échec doivent d'abord être réinitialisées avec Retry. Les réponses et prompts déjà enregistrés seront réconciliés sans renvoyer les demandes déjà soumises.")) return;
   $("resumeParallelBtn").disabled = true;
   try {
     render(await api("/api/parallel/resume", {}));
-    setNotice("Reprise parallèle démarrée. Les conversations interrompues ou arrêtées reprennent leurs commandes non terminées.", "success");
+    setNotice("Reprise parallèle démarrée. Les conversations interrompues, arrêtées ou échouées reprennent leurs commandes non terminées.", "success");
   } catch (error) { setNotice(error.message, "error"); refreshState(); }
 });
 
