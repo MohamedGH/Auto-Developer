@@ -35,3 +35,8 @@ jobs:
         run: npx playwright install chromium
       - name: Run real-server Playwright and Chromium CDP integration tests (no API mocks)
         run: npm run test:playwright
+      - name: Open ChatGPT in isolated Chromium and inspect the actual landing/new-chat page (no login prerequisite)
+        if: runner.os == 'Linux'
+        env:
+          AUTO_DEVELOPER_CHATGPT_HEADLESS: '1'
+        run: npm run test:chatgpt:page
