@@ -8,6 +8,20 @@
   const MAX_PARALLEL_WORKERS = 8;
   const MAX_PROMPT_LENGTH = 30000;
 
+  function normalizeChatTabUrl(value) {
+    try {
+      const url = new URL(String(value || ""));
+      if (url.protocol !== "https:" ||
+          !["chatgpt.com", "chat.openai.com"].includes(url.hostname.toLowerCase()) ||
+          url.username || url.password || (url.port && url.port !== "443")) return "";
+      url.search = "";
+      url.hash = "";
+      return url.origin + (url.pathname.replace(/\/$/, "") || "/");
+    } catch {
+      return "";
+    }
+  }
+
   function summarizeParallelQueue(queue) {
     const source = Array.isArray(queue) ? queue : [];
     const items = source.filter(item => item && typeof item === "object" && !Array.isArray(item));
