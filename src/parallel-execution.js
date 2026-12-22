@@ -37,14 +37,20 @@ function createParallelRun(input) {
   const tabs = normalizeParallelTabs(input.tabs);
   const queue = Array.isArray(input.queue) ? input.queue : [];
   const pending = [];
+  const seenPromptIds = new Set();
   for (const [index, item] of queue.entries()) {
-    if (!item || typeof item !== "object" || item.status === "completed") continue;
+    if (!item || typeof item !== "object") continue;
+    const promptId = item.id === undefined || item.id === null ? "" : String(item.id).trim();
+    if (!promptId) throw new Error("La commande " + (index + 1) + " ne possède pas d'identifiant unique. Rechargez la file avant de lancer le mode parallèle.");
+    if (seenPromptIds.has(promptId)) throw new Error("La file contient des identifiants de commande dupliqués (" + promptId + "). Rechargez la file avant de lancer le mode parallèle.");
+    seenPromptIds.add(promptId);
+    if (item.status === "completed") continue;
     if (item.status !== "pending") throw new Error("La commande " + (index + 1) + " n'est pas en attente (" + String(item.status || "statut inconnu") + "). Terminez ou réinitialisez les tâches déjà commencées avant de lancer une file parallèle.");
     if (item.kind && item.kind !== "parallel") throw new Error("Le mode parallèle accepte uniquement la file générale de prompts. Les tâches spécialisées (" + item.kind + ") doivent rester dans leur pipeline dédié.");
     const text = String(item.text || "").trim();
     if (!text) continue;
     if (text.length > 30000) throw new Error("Chaque commande doit contenir au maximum 30 000 caractères.");
-    pending.push({ item, index, text });
+    pending.push({ item, index, text, id: promptId });
   }
   if (pending.length < 2) throw new Error("Chargez au moins deux commandes en attente pour les répartir entre plusieurs conversations.");
   if (tabs.length > pending.length) throw new Error("Sélectionnez au maximum " + pending.length + " conversations : chaque conversation doit recevoir au moins une commande.");
@@ -52,7 +58,7 @@ function createParallelRun(input) {
   const workers = tabs.map((tab, workerIndex) => {
     const assigned = pending.filter((_entry, promptIndex) => promptIndex % tabs.length === workerIndex);
     return {
-      id: "worker-" + (workerIndex + 1), tab, itemIds: assigned.map(entry => String(entry.item.id)),
+      id: "worker-" + (workerIndex + 1), tab, itemIds: assigned.map(entry => entry.id),
       status: "starting", currentIndex: 0, completed: 0, currentPrompt: null,
       lastError: null, startedAt: now, finishedAt: null
     };

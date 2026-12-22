@@ -2358,6 +2358,8 @@ function createParallelWorkerRuntime(parallelRun, record, operationId, selectedP
   worker.browserReady = true;
   worker.configureContext(worker.context, worker.page);
   record.status = "running";
+  record.lastError = null;
+  record.finishedAt = null;
   return { record, worker, workerState };
 }
 
@@ -2439,7 +2441,7 @@ app.post("/api/parallel/start", async (req, res) => {
   state.finishedAt = null;
   state.lastError = null;
   state.currentPrompt = null;
-  state.completed = state.queue.filter(item => item.status === "completed").length;
+  state.completed = getParallelRunProgress(parallelRun, state.queue).completed;
   const nextIndex = state.queue.findIndex(item => item.status !== "completed");
   state.currentIndex = nextIndex < 0 ? state.queue.length : nextIndex;
   persist();
@@ -2454,7 +2456,14 @@ app.post("/api/parallel/start", async (req, res) => {
     await Promise.all(runtimes.map(runtime => runtime.worker.waitForComposer(15000)));
   } catch (error) {
     parallelRun.status = "error";
+    parallelRun.lastError = error.message;
     parallelRun.finishedAt = new Date().toISOString();
+    for (const record of parallelRun.workers) {
+      record.status = "error";
+      record.currentPrompt = null;
+      record.lastError = error.message;
+      record.finishedAt = parallelRun.finishedAt;
+    }
     state.status = "error";
     state.lastError = error.message;
     state.finishedAt = parallelRun.finishedAt;
@@ -2505,10 +2514,18 @@ app.post("/api/parallel/resume", async (_req, res) => {
     parallelRuntime = { id: parallelRun.id, workers: runtimes.map(runtime => runtime.worker) };
     await Promise.all(runtimes.map(runtime => runtime.worker.waitForComposer(15000)));
   } catch (error) {
+    const failedAt = new Date().toISOString();
     parallelRun.status = "interrupted";
     parallelRun.lastError = error.message;
+    for (const entry of selectedPages) {
+      entry.record.status = "interrupted";
+      entry.record.currentPrompt = null;
+      entry.record.lastError = error.message;
+      entry.record.finishedAt = failedAt;
+    }
     state.status = "interrupted";
     state.lastError = error.message;
+    state.finishedAt = failedAt;
     finishTrackedOperation(operationId, "failed", error.message);
     parallelRuntime = null;
     persist();

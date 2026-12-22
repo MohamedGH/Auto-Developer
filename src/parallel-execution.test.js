@@ -51,6 +51,17 @@ test("skips already completed items and refuses failed, active or specialized ta
   const specialized = queue(2); specialized[1].kind = "feature";
   assert.throws(() => createParallelRun({ queue: specialized, tabs: tabs(2) }), /file générale de prompts/i);
 });
+test("rejects missing or duplicate queue item identifiers before assigning workers", () => {
+  const missingId = queue(2);
+  delete missingId[1].id;
+  assert.throws(() => createParallelRun({ queue: missingId, tabs: tabs(2) }), /identifiant unique/i);
+
+  const duplicateWithCompleted = queue(3);
+  duplicateWithCompleted[0].status = "completed";
+  duplicateWithCompleted[1].id = duplicateWithCompleted[0].id;
+  assert.throws(() => createParallelRun({ queue: duplicateWithCompleted, tabs: tabs(2) }), /identifiants.*dupliqués/i);
+});
+
 test("requires enough pending prompts for each selected conversation", () => {
   assert.throws(() => createParallelRun({ queue: queue(1), tabs: tabs(2) }), /au moins deux commandes/i);
   assert.throws(() => createParallelRun({ queue: queue(2), tabs: tabs(3) }), /au maximum 2 conversations/i);

@@ -40,6 +40,16 @@ test("dashboard exposes multi-chat selection, parallel start, worker monitoring 
 });
 
 
+test("parallel start scopes the completion counter and preflight failures leave accurate resumable worker states", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const parallelStart = server.slice(server.indexOf('app.post("/api/parallel/start"'), server.indexOf('app.post("/api/parallel/resume"'));
+  const parallelResume = server.slice(server.indexOf('app.post("/api/parallel/resume"'), server.indexOf('app.post("/api/start"'));
+  assert.ok(parallelStart.includes("state.completed = getParallelRunProgress(parallelRun, state.queue).completed"));
+  assert.ok(parallelStart.includes('record.status = "error"'));
+  assert.ok(parallelResume.includes('entry.record.status = "interrupted"'));
+  assert.ok(parallelResume.includes("entry.record.lastError = error.message"));
+});
+
 test("AUDIT TRAIL exposes a confirmed clear-history action backed by the local API", () => {
   assert.ok(html.includes('id="clearHistoryBtn"'));
   assert.ok(app.includes('api("/api/history/clear", {})'));
