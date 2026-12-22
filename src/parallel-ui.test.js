@@ -90,7 +90,7 @@ test("dashboard exposes explicit multi-chat selection controls and readable assi
   for (const id of ["selectParallelTabsBtn", "clearParallelTabsBtn", "parallelSelectedCount", "parallelDistributionPreview"]) {
     assert.ok(html.includes('id="' + id + '"'), "Missing " + id);
   }
-  assert.ok(app.includes("Choose 2 distinct chats"));
+  assert.ok(html.includes("Choose 2 distinct chats"));
   assert.ok(app.includes("Round-robin preview:"));
 });
 
