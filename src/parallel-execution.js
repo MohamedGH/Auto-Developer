@@ -83,6 +83,22 @@ function getParallelRunItems(run, queue) {
   return workerIds.map(id => byId.get(id)).filter(Boolean);
 }
 
+function refreshParallelWorkerConversationUrl(record, value) {
+  if (!record || typeof record !== "object" || !record.tab || typeof record.tab !== "object") return false;
+  try {
+    const parsed = new URL(String(value || ""));
+    if (!["chatgpt.com", "chat.openai.com"].includes(parsed.hostname.toLowerCase())) return false;
+    parsed.search = "";
+    parsed.hash = "";
+    const normalizedUrl = parsed.origin + (parsed.pathname.replace(/\/$/, "") || "/");
+    record.tab.url = normalizedUrl;
+    record.tab.normalizedUrl = normalizedUrl;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function getParallelRunProgress(run, queue) {
   const items = getParallelRunItems(run, queue);
   return {
@@ -126,4 +142,4 @@ function recoverParallelRun(run, queue, now = new Date().toISOString()) {
   return { status: "interrupted", recoveredWorkers, message: run.recoveryMessage };
 }
 
-module.exports = { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, recoverParallelRun };
+module.exports = { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun };

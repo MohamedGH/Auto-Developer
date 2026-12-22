@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, recoverParallelRun } = require("./parallel-execution");
+const { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
 
 function tabs(count = 2) {
   return Array.from({ length: count }, (_value, index) => ({
@@ -106,6 +106,16 @@ test("parallel-run progress counts only prompts assigned to that run", () => {
   assert.deepEqual(getParallelRunProgress(run, prompts), {
     total: 3, completed: 1, failed: 1
   });
+});
+
+test("refreshes the saved worker URL after ChatGPT creates or changes a conversation URL", () => {
+  const record = { tab: { url: "https://chatgpt.com/" } };
+  assert.equal(refreshParallelWorkerConversationUrl(record, "https://chatgpt.com/c/created-id?model=auto#latest"), true);
+  assert.equal(record.tab.url, "https://chatgpt.com/c/created-id");
+  assert.equal(record.tab.normalizedUrl, "https://chatgpt.com/c/created-id");
+
+  assert.equal(refreshParallelWorkerConversationUrl(record, "https://example.com/"), false);
+  assert.equal(record.tab.url, "https://chatgpt.com/c/created-id");
 });
 
 test("recovery progress excludes completed and failed prompts from previous or unrelated queue entries", () => {

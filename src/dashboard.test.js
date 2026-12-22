@@ -40,6 +40,14 @@ test("dashboard exposes multi-chat selection, parallel start, worker monitoring 
 });
 
 
+test("parallel worker checkpoints persist the current ChatGPT conversation URL for safe recovery", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const parallel = fs.readFileSync(path.join(root, "src", "parallel-execution.js"), "utf8");
+  assert.ok(server.includes("refreshParallelWorkerConversationUrl(record, worker.page.url())"));
+  assert.ok(parallel.includes("record.tab.url = normalizedUrl"));
+  assert.ok(parallel.includes('["chatgpt.com", "chat.openai.com"]'));
+});
+
 test("parallel start scopes the completion counter and preflight failures leave accurate resumable worker states", () => {
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
   const parallelStart = server.slice(server.indexOf('app.post("/api/parallel/start"'), server.indexOf('app.post("/api/parallel/resume"'));

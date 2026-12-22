@@ -15,7 +15,7 @@ const { isOperationBusy } = require("./operation-guard");
 const { recoverInterruptedOperationState } = require("./operation-recovery");
 const { diagnoseStalledOperation, getRecoveryBackoff } = require("./operation-watchdog");
 const { createValidationRecoveryState, getValidationRecoveryDelay, canRetryValidationRecovery, isSafelyResumableValidation } = require("./validation-recovery");
-const { normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, recoverParallelRun } = require("./parallel-execution");
+const { normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -2315,6 +2315,9 @@ function createParallelWorkerRuntime(parallelRun, record, operationId, selectedP
     record.completed = workerState.queue.filter(item => item.status === "completed").length;
     record.currentPrompt = workerState.currentPrompt || null;
     record.lastError = workerState.lastError || null;
+    if (worker.page && !worker.page.isClosed()) {
+      refreshParallelWorkerConversationUrl(record, worker.page.url());
+    }
     record.startedAt = record.startedAt || workerState.startedAt;
     record.finishedAt = workerState.finishedAt || null;
     for (const task of workerState.queue) {
