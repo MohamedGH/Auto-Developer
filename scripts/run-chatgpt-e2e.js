@@ -487,17 +487,22 @@ async function getLiveTabs(api, endpoint) {
   return result.tabs;
 }
 
-function findTabForPage(tabs, page, browser) {
-  const context = page.context();
-  const contextIndex = browser.contexts().indexOf(context);
-  const pageIndex = context.pages().indexOf(page);
-  const matches = tabs.filter(tab =>
-    Number(tab.contextIndex) === contextIndex && Number(tab.pageIndex) === pageIndex
-  );
-  if (contextIndex < 0 || pageIndex < 0 || matches.length !== 1) {
-    throw new Error("Impossible d'identifier exactement l'onglet Chromium " +
-      contextIndex + ":" + pageIndex + " pour " + page.url() +
-      " (correspondances : " + matches.length + ").");
+async function setE2ETabIdentity(page, identity) {
+  if (!page || page.isClosed()) throw new Error("Impossible d'identifier un onglet ChatGPT fermé.");
+  return page.evaluate(value => {
+    const current = new URL(location.href);
+    current.searchParams.set("auto_developer_e2e_tab", value);
+    history.replaceState(history.state, "", current.pathname + current.search + current.hash);
+    return location.href;
+  }, String(identity));
+}
+
+function findTabForPage(tabs, page) {
+  const expectedUrl = page.url();
+  const matches = tabs.filter(tab => String(tab.url || "") === expectedUrl);
+  if (matches.length !== 1) {
+    throw new Error("Impossible d'identifier exactement l'onglet Chromium par son URL unique : " +
+      expectedUrl + " (correspondances : " + matches.length + "). Les onglets doivent être marqués avant leur sélection.");
   }
   return matches[0];
 }
@@ -535,24 +540,29 @@ async function waitForSingleQueue(api, label) {
   }));
 }
 
-async function runBootstrapPrompt(api, endpoint, page, browser, label, marker) {
+async function runBootstrapPrompt(api, endpoint, page, label, marker, tabIdentity) {
   const tabs = await getLiveTabs(api, endpoint);
-  const selected = findTabForPage(tabs, page, browser);
+  const selected = findTabForPage(tabs, page);
   await api.request("/api/browser/attach", {
     endpoint,
     contextIndex: selected.contextIndex,
     pageIndex: selected.pageIndex
   });
   await api.request("/api/queue", {
-    prompts: ["Réponds uniquement par le texte exact " + marker + ". C'est un test automatisé sans donnée personnelle."]
+    prompts: [
+      "Ta réponse doit comporter exactement deux lignes. Première ligne exactement : " + marker +
+      ". Deuxième ligne exactement : le marqueur AUTO_DEV_DONE fourni dans le protocole de fin qui suit. N'ajoute aucune autre ligne. Test automatisé sans donnée personnelle."
+    ]
   });
   await api.request("/api/start", {});
   const response = await waitForSingleQueue(api, label);
   if (!response.includes(marker)) {
     throw new Error(label + " : la réponse reçue ne contient pas le marqueur attendu " + marker + ". Réponse : " + response.slice(0, 1000));
   }
+  const conversationUrl = normalizeConversationUrl(page.url());
+  await setE2ETabIdentity(page, tabIdentity);
   await api.request("/api/browser/close", {});
-  return normalizeConversationUrl(page.url());
+  return conversationUrl;
 }
 
 async function waitForParallelCompletion(api) {
@@ -636,11 +646,13 @@ async function main() {
     watchedPages.push(watchChatGptPage(secondPage, "Conversation B"));
     await secondPage.goto(CHATGPT_HOME_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
     const secondPreparation = await openOrCreateNewConversation(secondPage, "Conversation B");
+    await setE2ETabIdentity(firstPage, "conversation-a");
+    await setE2ETabIdentity(secondPage, "conversation-b");
 
     console.log("\nÉtape 1/3 : vérification réelle de l'ouverture de ChatGPT et de la création de conversations.");
     const tabsAfterNavigation = await getLiveTabs(api, browserProcess.endpoint);
-    const firstTabAfterNavigation = findTabForPage(tabsAfterNavigation, firstPage, cdpBrowser);
-    const secondTabAfterNavigation = findTabForPage(tabsAfterNavigation, secondPage, cdpBrowser);
+    const firstTabAfterNavigation = findTabForPage(tabsAfterNavigation, firstPage);
+    const secondTabAfterNavigation = findTabForPage(tabsAfterNavigation, secondPage);
     if (firstTabAfterNavigation.contextIndex === secondTabAfterNavigation.contextIndex &&
         firstTabAfterNavigation.pageIndex === secondTabAfterNavigation.pageIndex) {
       throw new Error("Les deux fenêtres Playwright pointent vers le même onglet Chromium.");
@@ -686,9 +698,9 @@ async function main() {
     }
 
     console.log("\nÉtape 2/3 : vérification réelle de l'envoi et de la lecture dans les deux conversations.");
-    const firstUrl = await runBootstrapPrompt(api, browserProcess.endpoint, firstPage, cdpBrowser, "Initialisation conversation A", "AUTO_DEV_PROFILE_BOOTSTRAP_A");
+    const firstUrl = await runBootstrapPrompt(api, browserProcess.endpoint, firstPage, "Initialisation conversation A", "AUTO_DEV_PROFILE_BOOTSTRAP_A", "conversation-a");
     console.log("Conversation A créée : " + firstUrl);
-    const secondUrl = await runBootstrapPrompt(api, browserProcess.endpoint, secondPage, cdpBrowser, "Initialisation conversation B", "AUTO_DEV_PROFILE_BOOTSTRAP_B");
+    const secondUrl = await runBootstrapPrompt(api, browserProcess.endpoint, secondPage, "Initialisation conversation B", "AUTO_DEV_PROFILE_BOOTSTRAP_B", "conversation-b");
     console.log("Conversation B créée : " + secondUrl);
     if (!firstUrl || !secondUrl || firstUrl === secondUrl) {
       throw new Error("Les deux onglets ne correspondent pas à deux conversations ChatGPT distinctes.");
@@ -696,8 +708,8 @@ async function main() {
 
     console.log("\nÉtape 3/3 : lancement des prompts simultanés via /api/parallel/start.");
     const tabs = await getLiveTabs(api, browserProcess.endpoint);
-    const firstTab = findTabForPage(tabs, firstPage, cdpBrowser);
-    const secondTab = findTabForPage(tabs, secondPage, cdpBrowser);
+    const firstTab = findTabForPage(tabs, firstPage);
+    const secondTab = findTabForPage(tabs, secondPage);
     await api.request("/api/browser/attach", {
       endpoint: browserProcess.endpoint,
       contextIndex: firstTab.contextIndex,
@@ -705,8 +717,8 @@ async function main() {
     });
     await api.request("/api/queue", {
       prompts: [
-        "Réponds uniquement par le texte exact AUTO_DEV_PARALLEL_ALPHA. N'ajoute aucun autre texte.",
-        "Réponds uniquement par le texte exact AUTO_DEV_PARALLEL_BETA. N'ajoute aucun autre texte."
+        "Ta réponse doit comporter exactement deux lignes. Première ligne exactement : AUTO_DEV_PARALLEL_ALPHA. Deuxième ligne exactement : le marqueur AUTO_DEV_DONE fourni dans le protocole de fin qui suit. Aucune autre ligne. Test automatisé sans donnée personnelle.",
+        "Ta réponse doit comporter exactement deux lignes. Première ligne exactement : AUTO_DEV_PARALLEL_BETA. Deuxième ligne exactement : le marqueur AUTO_DEV_DONE fourni dans le protocole de fin qui suit. Aucune autre ligne. Test automatisé sans donnée personnelle."
       ]
     });
     await api.request("/api/parallel/start", {
