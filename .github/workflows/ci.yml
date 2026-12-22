@@ -50,3 +50,12 @@ jobs:
         env:
           AUTO_DEVELOPER_CHATGPT_CHALLENGE_WAIT_MS: '30000'
         run: xvfb-run -a npm run test:chatgpt
+
+      - name: Upload real ChatGPT E2E diagnostics when live conversations fail
+        if: always() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: chatgpt-e2e-diagnostics-${{ github.run_number }}
+          path: ${{ runner.temp }}/auto-developer-chatgpt-e2e-diagnostics/
+          if-no-files-found: ignore
+          retention-days: 7
