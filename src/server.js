@@ -15,7 +15,7 @@ const { isOperationBusy } = require("./operation-guard");
 const { recoverInterruptedOperationState } = require("./operation-recovery");
 const { diagnoseStalledOperation, getRecoveryBackoff } = require("./operation-watchdog");
 const { createValidationRecoveryState, getValidationRecoveryDelay, canRetryValidationRecovery, isSafelyResumableValidation } = require("./validation-recovery");
-const { normalizeParallelTabs, createParallelRun, recoverParallelRun } = require("./parallel-execution");
+const { normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, recoverParallelRun } = require("./parallel-execution");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -167,7 +167,9 @@ function loadState() {
       }
     }
     const parallelRecovery = recoverParallelRun(loaded.parallelRun, loaded.queue);
-    loaded.completed = loaded.queue.filter(item => item.status === "completed").length;
+    loaded.completed = parallelRecovery
+      ? getParallelRunProgress(loaded.parallelRun, loaded.queue).completed
+      : loaded.queue.filter(item => item.status === "completed").length;
     loaded.currentIndex = Math.max(0, Math.min(Number(loaded.currentIndex) || 0, loaded.queue.length));
     const featureRecovery = !featureRepairInterrupted && !parallelRecovery ? recoverFeatureQueue(loaded) : null;
 
@@ -2327,8 +2329,9 @@ function createParallelWorkerRuntime(parallelRun, record, operationId, selectedP
       if (task.execution) source.execution = { ...task.execution };
       else delete source.execution;
     }
-    state.parallelRun.completed = state.queue.filter(item => item.status === "completed").length;
-    state.parallelRun.failed = state.queue.filter(item => ["error", "needs_review"].includes(item.status)).length;
+    const progress = getParallelRunProgress(state.parallelRun, state.queue);
+    state.parallelRun.completed = progress.completed;
+    state.parallelRun.failed = progress.failed;
     state.completed = state.parallelRun.completed;
     const nextIndex = state.queue.findIndex(item => item.status !== "completed");
     state.currentIndex = nextIndex < 0 ? state.queue.length : nextIndex;
@@ -2372,11 +2375,13 @@ async function executeParallelRun(parallelRunId, operationId, runtimes) {
     const failed = statuses.some(status => status === "error" || status === "needs_review");
     const stopped = statuses.some(status => status === "stopped" || status === "interrupted");
     const finalStatus = failed ? "error" : stopped ? "stopped" : "completed";
-    const failedItems = state.queue.filter(item => ["error", "needs_review"].includes(item.status));
+    const runItems = getParallelRunItems(state.parallelRun, state.queue);
+    const failedItems = runItems.filter(item => ["error", "needs_review"].includes(item.status));
+    const progress = getParallelRunProgress(state.parallelRun, state.queue);
     state.parallelRun.status = finalStatus;
     state.parallelRun.finishedAt = new Date().toISOString();
-    state.parallelRun.completed = state.queue.filter(item => item.status === "completed").length;
-    state.parallelRun.failed = failedItems.length;
+    state.parallelRun.completed = progress.completed;
+    state.parallelRun.failed = progress.failed;
     state.status = finalStatus;
     state.completed = state.parallelRun.completed;
     const nextIndex = state.queue.findIndex(item => item.status !== "completed");

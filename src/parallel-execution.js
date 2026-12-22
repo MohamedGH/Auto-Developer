@@ -63,6 +63,29 @@ function createParallelRun(input) {
   };
 }
 
+function getParallelRunItems(run, queue) {
+  const workerIds = [...new Set(
+    (Array.isArray(run && run.workers) ? run.workers : [])
+      .flatMap(worker => Array.isArray(worker && worker.itemIds) ? worker.itemIds : [])
+      .map(id => String(id))
+  )];
+  const byId = new Map(
+    (Array.isArray(queue) ? queue : [])
+      .filter(item => item && item.id !== undefined && item.id !== null)
+      .map(item => [String(item.id), item])
+  );
+  return workerIds.map(id => byId.get(id)).filter(Boolean);
+}
+
+function getParallelRunProgress(run, queue) {
+  const items = getParallelRunItems(run, queue);
+  return {
+    total: items.length,
+    completed: items.filter(item => item.status === "completed").length,
+    failed: items.filter(item => ["error", "needs_review"].includes(item.status)).length
+  };
+}
+
 function recoverParallelRun(run, queue, now = new Date().toISOString()) {
   if (!run || typeof run !== "object" || !ACTIVE_RUN_STATUSES.has(run.status)) return null;
   const items = Array.isArray(queue) ? queue : [];
@@ -91,9 +114,10 @@ function recoverParallelRun(run, queue, now = new Date().toISOString()) {
   run.finishedAt = now;
   run.recoveredAt = now;
   run.recoveryMessage = "Chaque conversation peut être reprise séparément après reconnexion au navigateur. Les prompts dont l'envoi est ambigu ne seront pas renvoyés automatiquement.";
-  run.completed = items.filter(item => item.status === "completed").length;
-  run.failed = items.filter(item => ["error", "needs_review"].includes(item.status)).length;
+  const progress = getParallelRunProgress(run, items);
+  run.completed = progress.completed;
+  run.failed = progress.failed;
   return { status: "interrupted", recoveredWorkers, message: run.recoveryMessage };
 }
 
-module.exports = { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, recoverParallelRun };
+module.exports = { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, recoverParallelRun };

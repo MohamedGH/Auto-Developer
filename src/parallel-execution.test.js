@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, recoverParallelRun } = require("./parallel-execution");
+const { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, recoverParallelRun } = require("./parallel-execution");
 
 function tabs(count = 2) {
   return Array.from({ length: count }, (_value, index) => ({
@@ -76,6 +76,44 @@ test("recovers every active worker independently and preserves completed respons
   assert.equal(run.workers[0].currentIndex, 1);
   assert.equal(run.workers[1].currentIndex, 0);
 });
+test("parallel-run progress counts only prompts assigned to that run", () => {
+  const prompts = [
+    { id: "old-complete", status: "completed" },
+    { id: "old-failed", status: "error" },
+    { id: "run-complete", status: "completed" },
+    { id: "run-review", status: "needs_review" },
+    { id: "run-running", status: "running" },
+    { id: "unassigned-pending", status: "pending" }
+  ];
+  const run = { workers: [
+    { id: "worker-1", itemIds: ["run-complete", "run-review"] },
+    { id: "worker-2", itemIds: ["run-running", "missing-id"] }
+  ] };
+  assert.deepEqual(getParallelRunItems(run, prompts).map(item => item.id), [
+    "run-complete", "run-review", "run-running"
+  ]);
+  assert.deepEqual(getParallelRunProgress(run, prompts), {
+    total: 3, completed: 1, failed: 1
+  });
+});
+
+test("recovery progress excludes completed and failed prompts from previous or unrelated queue entries", () => {
+  const prompts = [
+    { id: "old-complete", status: "completed" },
+    { id: "old-failed", status: "error" },
+    { id: "run-complete", status: "completed" },
+    { id: "run-review", status: "needs_review" },
+    { id: "run-running", status: "running" }
+  ];
+  const run = { id: "run-3", status: "running", promptCount: 3, workers: [
+    { id: "worker-1", status: "running", itemIds: ["run-complete", "run-review", "run-running"], currentIndex: 2 }
+  ] };
+  recoverParallelRun(run, prompts, "2026-12-22T08:00:00.000Z");
+  assert.equal(run.completed, 1);
+  assert.equal(run.failed, 1);
+  assert.equal(run.promptCount, 3);
+});
+
 test("does not recover completed, failed or idle parallel runs", () => {
   const queueItems = queue(2);
   assert.equal(recoverParallelRun({ status: "completed", workers: [] }, queueItems), null);
