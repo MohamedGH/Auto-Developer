@@ -68,7 +68,7 @@ test("round-robin assignment preview matches the server distribution algorithm",
 });
 
 test("unfinished-run detection considers only IDs assigned to the saved parallel run", () => {
-  const run = { workers: [{ itemIds: ["a", "b"] }] };
+  const run = { workers: [{ id: "worker-1", itemIds: ["a", "b"] }] };
   assert.equal(hasIncompleteParallelRun(run, [
     { id: "a", status: "completed" },
     { id: "b", status: "interrupted" },
@@ -113,11 +113,11 @@ test("dashboard exposes explicit multi-chat selection controls and readable assi
   assert.ok(app.includes("Round-robin preview:"));
 });
 
-test("parallel UI restores selected conversation URLs after tab indexes are refreshed", () => {
+test("parallel UI preserves selected conversations by canonical URL after tab indexes are refreshed", () => {
   const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
-  assert.ok(app.includes("const previousSelectedUrls = new Set"));
+  assert.ok(app.includes("const previousSelectedUrls = Array.from"));
   assert.ok(app.includes("preservePreviousSelection"));
-  assert.ok(app.includes("previousSelectedUrls.has(normalizedUrl)"));
+  assert.ok(app.includes("selectParallelTabKeys"));
 });
 
 

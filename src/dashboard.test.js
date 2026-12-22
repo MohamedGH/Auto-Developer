@@ -84,7 +84,7 @@ test("parallel stopped runs can resume and retry resets the associated worker fo
   assert.ok(parallelStart.includes('["interrupted", "stopped", "error"].includes(state.parallelRun.status)'));
   assert.ok(parallelResume.includes('["interrupted", "stopped", "error"].includes(parallelRun.status)'));
   assert.ok(parallelResume.includes('["completed", "pending", "interrupted"].includes(item.status)'));
-  assert.ok(retryRoute.includes('parallelWorker.status = "interrupted"'));
+  assert.ok(retryRoute.includes("markParallelRunForRetry(state.parallelRun, item.id, state.queue)"));
   assert.ok(app.includes('["interrupted", "stopped", "error"].includes(run.status)'));
   assert.ok(html.includes("Resume interrupted or failed conversations"));
 });
@@ -290,7 +290,9 @@ test("browser tab discovery accepts only secure canonical ChatGPT origins", () =
 test("parallel dashboard warns about duplicate conversations and defaults to unique tabs", () => {
   assert.match(app, /function normalizeChatTabUrl\(value\)/);
   assert.ok(app.includes("preservePreviousSelection"));
-  assert.match(app, /selectedUrls\.size < 2/);
+  const helper = fs.readFileSync(path.join(root, "public", "parallel-ui.js"), "utf8");
+  assert.ok(app.includes("selectParallelTabKeys("));
+  assert.match(helper, /selectedUrls\.size < 2/);
   assert.match(app, /hasDuplicateConversations/);
   assert.match(app, /Remove duplicate tabs pointing to the same ChatGPT conversation/);
 });

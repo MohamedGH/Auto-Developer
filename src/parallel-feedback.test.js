@@ -45,7 +45,7 @@ test("interrupted, stopped and failed parallel runs expose the recovery action",
 test("parallel resume stays disabled until failed commands assigned to the run are reset", () => {
   assert.match(app, /const assignedPromptIds = new Set\(workers\.flatMap\(worker =>/);
   assert.match(app, /assignedPromptIds\.has\(String\(item\.id\)\).*\["error", "needs_review"\]\.includes\(item\.status\)/);
-  assert.match(app, /resumeButton\.disabled = !resumableStatus \|\| !browserConnected \|\| hasFailedAssignedPrompts/);
+  assert.match(app, /resumeButton\.disabled = !resumableStatus \|\| !integrity\.valid \|\| !browserConnected \|\| hasFailedAssignedPrompts/);
   assert.match(app, /Reset failed commands with Retry before resuming this run/);
   assert.match(app, /Reset failed commands with Retry before resuming\./);
 });
