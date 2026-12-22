@@ -27,3 +27,11 @@ jobs:
         run: npm run check
       - name: Run unit tests
         run: npm test
+      - name: Install Chromium for Playwright (Ubuntu)
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium
+      - name: Install Chromium for Playwright (Windows)
+        if: runner.os == 'Windows'
+        run: npx playwright install chromium
+      - name: Run Playwright browser scenarios
+        run: npm run test:playwright
