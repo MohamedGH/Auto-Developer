@@ -315,7 +315,10 @@ async function detectTabs(nextTabs = DEFAULT_TABS) {
       return select && !select.disabled && select.options.length > 0;
     });
   } else {
-    await page.waitForFunction(() => document.querySelector("#parallelTabsSelect").disabled);
+    await page.waitForFunction(() =>
+      document.querySelector("#browserTabSelect").textContent.includes("No ChatGPT tabs found") &&
+      document.querySelector("#notice").textContent.includes("No ChatGPT tab was detected")
+    );
   }
 }
 
