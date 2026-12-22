@@ -90,9 +90,16 @@
         <span class="analysis-badge">2–8 chats</span>
       </div>
       <label for="parallelTabsSelect">Conversations used simultaneously
-        <select id="parallelTabsSelect" multiple size="6" disabled><option value="">Connect a browser or detect ChatGPT tabs first</option></select>
+        <select id="parallelTabsSelect" multiple size="6" disabled aria-describedby="parallelTabSelectionHelp"><option value="">Connect a browser or detect ChatGPT tabs first</option></select>
       </label>
+      <div class="parallel-selection-toolbar">
+        <button class="secondary" id="selectParallelTabsBtn" type="button" disabled>Choose 2 distinct chats</button>
+        <button class="secondary" id="clearParallelTabsBtn" type="button" disabled>Clear selection</button>
+        <span id="parallelSelectedCount" class="parallel-selected-count">0 / 8 selected</span>
+      </div>
+      <p id="parallelTabSelectionHelp" class="browser-attach-help">Choose two or more different conversations. On Windows/Linux use Ctrl+click (or Shift for a range); on macOS use Cmd+click. The buttons above also let you select the first two eligible conversations or clear the selection.</p>
       <p id="parallelSelectionFeedback" class="parallel-feedback info" role="status" aria-live="polite">0 conversations selected. Select at least 2 distinct ChatGPT conversations.</p>
+      <p id="parallelDistributionPreview" class="parallel-distribution-preview" role="status" aria-live="polite"></p>
       <div class="parallel-actions">
         <button class="primary" id="startParallelBtn" disabled>Start in parallel</button>
         <button class="secondary" id="resumeParallelBtn" hidden disabled>Resume interrupted or failed conversations</button>
@@ -445,6 +452,7 @@
     </footer>
   </main>
 
-  <script src="/app.js?v=frame-marker-scan-1"></script>
+  <script src="/parallel-ui.js?v=parallel-ux-1"></script>
+  <script src="/app.js?v=parallel-ux-1"></script>
 </body>
 </html>

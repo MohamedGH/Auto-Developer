@@ -292,3 +292,34 @@ test("parallel dashboard warns about duplicate conversations and defaults to uni
   assert.match(app, /hasDuplicateConversations/);
   assert.match(app, /Remove duplicate tabs pointing to the same ChatGPT conversation/);
 });
+
+
+test("parallel start and resume accept the managed browser mode used by the built-in browser launcher", () => {
+  const managedChecks = Array.from(app.matchAll(/\["extension", "attached", "managed"\]/g));
+  assert.ok(managedChecks.length >= 2, "Both selection readiness and resume readiness must accept managed sessions.");
+});
+
+test("parallel selection uses the same queue eligibility and unfinished-run rules as the tested UI helper", () => {
+  assert.ok(app.includes("summarizeParallelQueue(queue)"));
+  assert.ok(app.includes("hasIncompleteParallelRun(parallelRun, queue)"));
+  assert.ok(app.includes("hasIncompleteParallelRun(run, queue)"));
+  assert.ok(html.includes('<script src="/parallel-ui.js?v=parallel-ux-1"></script>'));
+  assert.ok(require("node:fs").readFileSync(path.join(root, "package.json"), "utf8").includes("node --check public/parallel-ui.js"));
+});
+
+test("parallel worker cards expose bounded accessible progress instead of unbounded prompt text", () => {
+  assert.ok(app.includes('role="progressbar"'));
+  assert.ok(app.includes('aria-valuenow='));
+  assert.ok(app.includes("normalizedDetail.length > 180"));
+  assert.ok(app.includes('actionStates = {'));
+});
+
+test("multi-chat controls explain keyboard multi-selection and include touch-friendly actions", () => {
+  assert.ok(html.includes("Ctrl+click"));
+  assert.ok(html.includes("Cmd+click"));
+  assert.ok(html.includes('id="selectParallelTabsBtn"'));
+  assert.ok(html.includes('id="clearParallelTabsBtn"'));
+  const css = fs.readFileSync(path.join(root, "public", "style.css"), "utf8");
+  assert.ok(css.includes(".parallel-selection-toolbar button{min-height:38px}"));
+  assert.ok(css.includes("button:focus-visible"));
+});

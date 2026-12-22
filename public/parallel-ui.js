@@ -1,0 +1,90 @@
+"use strict";
+
+(function attachParallelUi(root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  if (root) root.AutoDeveloperParallelUI = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function createParallelUi() {
+  const MAX_PARALLEL_WORKERS = 8;
+  const MAX_PROMPT_LENGTH = 30000;
+
+  function summarizeParallelQueue(queue) {
+    const items = (Array.isArray(queue) ? queue : []).filter(item => item && typeof item === "object");
+    const seenIds = new Set();
+    let missingIds = 0;
+    let duplicateIds = 0;
+    let specializedPending = 0;
+    let blockedStatuses = 0;
+    let failedItems = 0;
+    let oversizedPending = 0;
+    let emptyPending = 0;
+    let eligiblePending = 0;
+
+    for (const item of items) {
+      const id = item.id === undefined || item.id === null ? "" : String(item.id).trim();
+      if (!id) missingIds++;
+      else if (seenIds.has(id)) duplicateIds++;
+      else seenIds.add(id);
+
+      if (item.status === "completed") continue;
+      if (item.status !== "pending") {
+        blockedStatuses++;
+        if (["error", "needs_review"].includes(item.status)) failedItems++;
+        continue;
+      }
+      if (item.kind && item.kind !== "parallel") {
+        specializedPending++;
+        continue;
+      }
+      const prompt = String(item.text || "").trim();
+      if (!prompt) {
+        emptyPending++;
+        continue;
+      }
+      if (prompt.length > MAX_PROMPT_LENGTH) {
+        oversizedPending++;
+        continue;
+      }
+      eligiblePending++;
+    }
+
+    return {
+      eligiblePending,
+      specializedPending,
+      blockedStatuses,
+      failedItems,
+      oversizedPending,
+      emptyPending,
+      missingIds,
+      duplicateIds,
+      maxPromptLength: MAX_PROMPT_LENGTH,
+      maxWorkers: MAX_PARALLEL_WORKERS
+    };
+  }
+
+  function getAssignmentCounts(promptCount, workerCount) {
+    const prompts = Math.max(0, Math.floor(Number(promptCount) || 0));
+    const workers = Math.max(0, Math.min(MAX_PARALLEL_WORKERS, Math.floor(Number(workerCount) || 0)));
+    if (!workers) return [];
+    const counts = Array(workers).fill(0);
+    for (let index = 0; index < prompts; index++) counts[index % workers]++;
+    return counts;
+  }
+
+  function hasIncompleteParallelRun(run, queue) {
+    if (!run || typeof run !== "object" || !Array.isArray(run.workers)) return false;
+    const ids = new Set(run.workers.flatMap(worker =>
+      Array.isArray(worker && worker.itemIds) ? worker.itemIds.map(String) : []
+    ));
+    if (!ids.size) return false;
+    const byId = new Map((Array.isArray(queue) ? queue : [])
+      .filter(item => item && item.id !== undefined && item.id !== null)
+      .map(item => [String(item.id), item]));
+    return Array.from(ids).some(id => {
+      const item = byId.get(id);
+      return Boolean(item && item.status !== "completed");
+    });
+  }
+
+  return { MAX_PARALLEL_WORKERS, MAX_PROMPT_LENGTH, summarizeParallelQueue, getAssignmentCounts, hasIncompleteParallelRun };
+});
