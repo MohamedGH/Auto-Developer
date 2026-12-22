@@ -117,7 +117,12 @@ async function inspectChatGptPage(page) {
       composer,
       newChatAction,
       bodyText: String(document.body && document.body.innerText || "").trim().slice(0, 1600),
-      loginFormVisible: Boolean(document.querySelector('input[type="password"], form[action*="login"], form[action*="auth"]'))
+      loginFormVisible: Boolean(document.querySelector('input[type="password"], form[action*="login"], form[action*="auth"]')),
+      siteChallenge: /just a moment|checking your browser|verify you are human|security verification/i.test(
+        String(document.title || "") + " " + String(document.body && document.body.innerText || "")
+      ) || Boolean(document.querySelector(
+        "#challenge-form, #cf-challenge-running, iframe[src*='challenges.cloudflare.com'], [data-testid*='challenge']"
+      ))
     };
   });
 }
@@ -191,12 +196,22 @@ async function openOrCreateNewConversation(page, label) {
 
   if (!isChatGptHost(snapshot.url)) {
     console.log("[" + label + "] ChatGPT a redirigé vers une autre page : " + snapshot.url);
-    return { ready: false, snapshot, reason: "redirected_away_from_chatgpt" };
+    return { ready: false, snapshot, reason: "redirected_away_from_chatgpt", newChatRequested: false };
   }
 
+  if (snapshot.siteChallenge) {
+    await waitForComposer(page, 6000);
+    snapshot = await inspectChatGptPage(page);
+    if (snapshot.siteChallenge && !snapshot.composer) {
+      console.log("[" + label + "] Protection anti-robot détectée : la page ChatGPT n'a pas rendu son interface.");
+      return { ready: false, snapshot, reason: "site_anti_bot_challenge", siteChallenge: true, newChatRequested: false };
+    }
+  }
+
+  let newChatRequested = false;
   if (isConversationRoute(snapshot.url)) {
     console.log("[" + label + "] Une conversation existante est ouverte ; ouverture d'une nouvelle conversation.");
-    await clickNewChatIfAvailable(page);
+    newChatRequested = await clickNewChatIfAvailable(page);
     await sleep(1000);
     snapshot = await inspectChatGptPage(page);
     if (isConversationRoute(snapshot.url)) {
@@ -208,7 +223,7 @@ async function openOrCreateNewConversation(page, label) {
   }
 
   if (!snapshot.composer) {
-    await clickNewChatIfAvailable(page);
+    newChatRequested = (await clickNewChatIfAvailable(page)) || newChatRequested;
     const ready = await waitForComposer(page);
     snapshot = await inspectChatGptPage(page).catch(() => snapshot);
     if (!ready && isChatGptHost(snapshot.url) && !isConversationRoute(snapshot.url)) {
@@ -226,12 +241,16 @@ async function openOrCreateNewConversation(page, label) {
     composerVisible: Boolean(snapshot.composer),
     composer: snapshot.composer,
     loginFormVisible: snapshot.loginFormVisible,
+    siteChallenge: Boolean(snapshot.siteChallenge),
+    newChatRequested,
     bodyPreview: snapshot.bodyText.slice(0, 500)
   }));
   return {
     ready,
     snapshot,
-    reason: ready ? null : "composer_not_available_on_landed_page"
+    siteChallenge: Boolean(snapshot.siteChallenge),
+    newChatRequested,
+    reason: ready ? null : snapshot.siteChallenge ? "site_anti_bot_challenge" : "composer_not_available_on_landed_page"
   };
 }
 
@@ -425,9 +444,26 @@ async function main() {
     console.log("Page B : " + secondPreparation.snapshot.url);
 
     if (process.argv.includes("--navigation-only")) {
-      console.log("\nSUCCÈS NAVIGATION : ChatGPT a été ouvert dans Chromium ; la page d’arrivée a été inspectée et une nouvelle conversation a été demandée lorsque nécessaire.");
-      console.log("Champ de message A : " + (firstPreparation.ready ? "visible" : "non visible"));
-      console.log("Champ de message B : " + (secondPreparation.ready ? "visible" : "non visible"));
+      const blockedByChallenge = Boolean(firstPreparation.siteChallenge || secondPreparation.siteChallenge);
+      if (blockedByChallenge) {
+        console.log("\nBLOCAGE EXTERNE DÉTECTÉ : ChatGPT a servi une page de vérification anti-robot ; l'application de conversation et le bouton Nouvelle discussion ne sont pas rendus.");
+      } else {
+        console.log("\nINSPECTION DE NAVIGATION TERMINÉE : la page d'arrivée réelle de ChatGPT a été inspectée.");
+      }
+      console.log("Conversation A : " + JSON.stringify({
+        url: firstPreparation.snapshot.url,
+        title: firstPreparation.snapshot.title,
+        composerVisible: firstPreparation.ready,
+        newChatRequested: Boolean(firstPreparation.newChatRequested),
+        siteChallenge: Boolean(firstPreparation.siteChallenge)
+      }));
+      console.log("Conversation B : " + JSON.stringify({
+        url: secondPreparation.snapshot.url,
+        title: secondPreparation.snapshot.title,
+        composerVisible: secondPreparation.ready,
+        newChatRequested: Boolean(secondPreparation.newChatRequested),
+        siteChallenge: Boolean(secondPreparation.siteChallenge)
+      }));
       return;
     }
 
