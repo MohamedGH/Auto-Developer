@@ -16,6 +16,8 @@ const SERVER_FILE = path.join(ROOT, "src", "server.js");
 const SERVER_DATA_DIR = path.join(os.tmpdir(), "auto-developer-chatgpt-e2e-" + process.pid);
 const SERVER_START_TIMEOUT_MS = 30000;
 const CHATGPT_PAGE_READY_TIMEOUT_MS = 20000;
+const CHATGPT_CHALLENGE_WAIT_MS = Number(process.env.AUTO_DEVELOPER_CHATGPT_CHALLENGE_WAIT_MS) ||
+  (process.env.AUTO_DEVELOPER_CHATGPT_HEADLESS === "1" ? 5000 : 90000);
 const CHATGPT_RUN_TIMEOUT_MS = 10 * 60 * 1000;
 const CHATGPT_HOME_URL = "https://chatgpt.com/";
 
@@ -191,6 +193,7 @@ async function openOrCreateNewConversation(page, label) {
     composerVisible: Boolean(snapshot.composer),
     newChatAction: snapshot.newChatAction,
     loginFormVisible: snapshot.loginFormVisible,
+    siteChallenge: Boolean(snapshot.siteChallenge),
     bodyPreview: snapshot.bodyText.slice(0, 500)
   }));
 
@@ -200,7 +203,7 @@ async function openOrCreateNewConversation(page, label) {
   }
 
   if (snapshot.siteChallenge) {
-    await waitForComposer(page, 6000);
+    await waitForComposer(page, CHATGPT_CHALLENGE_WAIT_MS);
     snapshot = await inspectChatGptPage(page);
     if (snapshot.siteChallenge && !snapshot.composer) {
       console.log("[" + label + "] Protection anti-robot détectée : la page ChatGPT n'a pas rendu son interface.");
