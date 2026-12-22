@@ -35,5 +35,3 @@ jobs:
         run: npx playwright install chromium
       - name: Run real-server Playwright and Chromium CDP integration tests (no API mocks)
         run: npm run test:playwright
-      - name: Report authenticated ChatGPT E2E command
-        run: node -e "console.log('Authenticated real ChatGPT test: npm run test:chatgpt (requires the dedicated local profile to be signed in).')"
