@@ -9,7 +9,9 @@
   const MAX_PROMPT_LENGTH = 30000;
 
   function summarizeParallelQueue(queue) {
-    const items = (Array.isArray(queue) ? queue : []).filter(item => item && typeof item === "object");
+    const source = Array.isArray(queue) ? queue : [];
+    const items = source.filter(item => item && typeof item === "object" && !Array.isArray(item));
+    const invalidItems = source.length - items.length;
     const seenIds = new Set();
     let missingIds = 0;
     let duplicateIds = 0;
@@ -50,6 +52,7 @@
 
     return {
       eligiblePending,
+      invalidItems,
       specializedPending,
       blockedStatuses,
       failedItems,
@@ -60,6 +63,67 @@
       maxPromptLength: MAX_PROMPT_LENGTH,
       maxWorkers: MAX_PARALLEL_WORKERS
     };
+  }
+
+  function getParallelRunIntegrity(run, queue) {
+    const workers = Array.isArray(run && run.workers) ? run.workers : [];
+    const items = Array.isArray(queue) ? queue : [];
+    const queueIds = new Set();
+    const duplicateQueueIds = new Set();
+    let invalidQueueEntries = 0;
+    for (const item of items) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) { invalidQueueEntries++; continue; }
+      const id = item.id === undefined || item.id === null ? "" : String(item.id).trim();
+      if (!id) { invalidQueueEntries++; continue; }
+      if (queueIds.has(id)) duplicateQueueIds.add(id);
+      queueIds.add(id);
+    }
+    const workerIds = new Set();
+    const duplicateWorkerIds = new Set();
+    const assignedIds = new Set();
+    const duplicateAssignedIds = new Set();
+    const missingQueueIds = new Set();
+    let invalidWorkers = 0;
+    for (const worker of workers) {
+      if (!worker || typeof worker !== "object" || Array.isArray(worker)) { invalidWorkers++; continue; }
+      const workerId = worker.id === undefined || worker.id === null ? "" : String(worker.id).trim();
+      if (!workerId) invalidWorkers++;
+      else if (workerIds.has(workerId)) duplicateWorkerIds.add(workerId);
+      else workerIds.add(workerId);
+      if (!Array.isArray(worker.itemIds)) { invalidWorkers++; continue; }
+      for (const rawId of worker.itemIds) {
+        const id = rawId === undefined || rawId === null ? "" : String(rawId).trim();
+        if (!id) { invalidWorkers++; continue; }
+        if (assignedIds.has(id)) duplicateAssignedIds.add(id);
+        assignedIds.add(id);
+        if (!queueIds.has(id)) missingQueueIds.add(id);
+      }
+    }
+    return {
+      valid: invalidQueueEntries === 0 && invalidWorkers === 0 && duplicateQueueIds.size === 0 &&
+        duplicateWorkerIds.size === 0 && duplicateAssignedIds.size === 0 && missingQueueIds.size === 0,
+      assignedCount: assignedIds.size, invalidQueueEntries, invalidWorkers,
+      duplicateQueueIds: Array.from(duplicateQueueIds), duplicateWorkerIds: Array.from(duplicateWorkerIds),
+      duplicateAssignedIds: Array.from(duplicateAssignedIds), missingQueueIds: Array.from(missingQueueIds)
+    };
+  }
+
+  function selectParallelTabKeys(tabs, preferredUrls, preserveSelection) {
+    const preferred = new Set((Array.isArray(preferredUrls) ? preferredUrls : [])
+      .map(value => String(value || "").trim()).filter(Boolean));
+    const selectedKeys = new Set();
+    const selectedUrls = new Set();
+    for (const tab of Array.isArray(tabs) ? tabs : []) {
+      if (!tab || typeof tab !== "object") continue;
+      const key = String(tab.contextIndex) + ":" + String(tab.pageIndex);
+      const url = normalizeChatTabUrl(tab.url);
+      if (!url || selectedUrls.has(url)) continue;
+      if (preserveSelection ? preferred.has(url) : selectedUrls.size < 2) {
+        selectedKeys.add(key);
+        selectedUrls.add(url);
+      }
+    }
+    return selectedKeys;
   }
 
   function getAssignmentCounts(promptCount, workerCount) {
@@ -73,6 +137,7 @@
 
   function hasIncompleteParallelRun(run, queue) {
     if (!run || typeof run !== "object" || !Array.isArray(run.workers)) return false;
+    if (!getParallelRunIntegrity(run, queue).valid) return true;
     const ids = new Set(run.workers.flatMap(worker =>
       Array.isArray(worker && worker.itemIds) ? worker.itemIds.map(String) : []
     ));
@@ -86,5 +151,8 @@
     });
   }
 
-  return { MAX_PARALLEL_WORKERS, MAX_PROMPT_LENGTH, summarizeParallelQueue, getAssignmentCounts, hasIncompleteParallelRun };
+  return {
+    MAX_PARALLEL_WORKERS, MAX_PROMPT_LENGTH, summarizeParallelQueue,
+    getParallelRunIntegrity, selectParallelTabKeys, getAssignmentCounts, hasIncompleteParallelRun
+  };
 });

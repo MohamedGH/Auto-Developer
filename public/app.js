@@ -5,6 +5,7 @@ let historyBusy = false;
 let stateRefreshBusy = false;
 let detectedChatTabs = [];
 let parallelSelectionInitialized = false;
+let parallelActionBusy = false;
 
 const examples = [
   "Inspect this repository before changing anything. Identify its architecture, framework, main user workflows, existing tests, and the five most valuable improvements. Do not modify code in this analysis step. Return a prioritized implementation plan.",
@@ -378,10 +379,10 @@ function rememberedTabIndex(tabs) {
 function populateChatGptTabs(tabs, options = {}) {
   const select = $("browserTabSelect");
   const parallelSelect = $("parallelTabsSelect");
-  const previousSelectedUrls = new Set(Array.from(parallelSelect.selectedOptions || []).map(option => {
+  const previousSelectedUrls = Array.from(parallelSelect.selectedOptions || []).map(option => {
     const previousTab = detectedChatTabs.find(tab => tab.contextIndex + ":" + tab.pageIndex === option.value);
     return normalizeChatTabUrl(previousTab && previousTab.url);
-  }).filter(Boolean));
+  }).filter(Boolean);
   const preservePreviousSelection = parallelSelectionInitialized;
   const chatTabs = (Array.isArray(tabs) ? tabs : []).filter(isChatGptTab);
   detectedChatTabs = chatTabs;
@@ -398,24 +399,18 @@ function populateChatGptTabs(tabs, options = {}) {
     updateParallelSelectionFeedback();
     return 0;
   }
-  const selectedUrls = new Set();
-  const uniqueUrls = new Set();
+  const selectedKeys = window.AutoDeveloperParallelUI.selectParallelTabKeys(
+    chatTabs, previousSelectedUrls, preservePreviousSelection
+  );
   chatTabs.forEach(tab => {
     const label = (tab.title || "ChatGPT") + " — " + (tab.url || "");
     const value = tab.contextIndex + ":" + tab.pageIndex;
     select.add(new Option(label, value));
     const parallelOption = new Option(label, value);
-    const normalizedUrl = normalizeChatTabUrl(tab.url);
-    if (normalizedUrl) uniqueUrls.add(normalizedUrl);
-    const shouldSelect = Boolean(normalizedUrl && !selectedUrls.has(normalizedUrl) && (
-      preservePreviousSelection
-        ? previousSelectedUrls.has(normalizedUrl)
-        : selectedUrls.size < 2
-    ));
-    parallelOption.selected = shouldSelect;
-    if (shouldSelect) selectedUrls.add(normalizedUrl);
+    parallelOption.selected = selectedKeys.has(value);
     parallelSelect.add(parallelOption);
   });
+  const uniqueUrls = new Set(chatTabs.map(tab => normalizeChatTabUrl(tab.url)).filter(Boolean));
   parallelSelect.disabled = uniqueUrls.size < 2;
   parallelSelectionInitialized = preservePreviousSelection || uniqueUrls.size >= 2;
   const rememberedIndex = rememberedTabIndex(chatTabs);
@@ -445,6 +440,7 @@ function updateParallelSelectionFeedback() {
   const hasDuplicateConversations = selectedUrls.some(url => !url) || new Set(selectedUrls).size !== selectedUrls.length;
   const queue = lastState && Array.isArray(lastState.queue) ? lastState.queue : [];
   const queueSummary = window.AutoDeveloperParallelUI.summarizeParallelQueue(queue);
+  const runIntegrity = window.AutoDeveloperParallelUI.getParallelRunIntegrity(lastState && lastState.parallelRun, queue);
   const pending = queueSummary.eligiblePending;
   const failed = queueSummary.failedItems;
   const connected = lastState && ["ready", "selecting"].includes(lastState.browserStatus) &&
@@ -480,12 +476,18 @@ function updateParallelSelectionFeedback() {
     message += " Shorten " + queueSummary.oversizedPending + " prompt(s) exceeding 30,000 characters.";
     ready = false;
   }
-  if (queueSummary.missingIds || queueSummary.duplicateIds) {
-    message += " Reload the queue: " + queueSummary.missingIds + " missing and " + queueSummary.duplicateIds + " duplicate task ID(s).";
+  if (queueSummary.missingIds || queueSummary.duplicateIds || queueSummary.invalidItems) {
+    message += " Reload the queue: " + queueSummary.missingIds + " missing IDs, " + queueSummary.duplicateIds +
+      " duplicate IDs and " + queueSummary.invalidItems + " invalid item(s).";
+    ready = false;
+  }
+  if (parallelRun && ["interrupted", "stopped", "error"].includes(parallelRun.status) && !runIntegrity.valid) {
+    message += " The saved parallel run has missing or duplicate assignments. Load a new queue to reset this inconsistent run.";
     ready = false;
   }
   if (queueSummary.emptyPending) message += " " + queueSummary.emptyPending + " empty prompt(s) will be ignored.";
   if (active) { message += " Another execution is active."; ready = false; }
+  if (parallelActionBusy) { message += " A Multi-Chat action is already being processed."; ready = false; }
   if (interrupted) { message += " Resume the unfinished parallel run before starting a new one."; ready = false; }
   if (ready) message += " Ready to start.";
 
@@ -536,6 +538,7 @@ function renderParallelRun(run) {
     assignedPromptIds.has(String(item.id)) && ["error", "needs_review"].includes(item.status)
   );
   const hasFailedAssignedPrompts = failedAssignedPrompts.length > 0;
+  const integrity = window.AutoDeveloperParallelUI.getParallelRunIntegrity(run, queue);
   const promptCount = Math.max(0, Number(run.promptCount) || 0);
   const completed = Math.min(promptCount, Math.max(0, Number(run.completed) || 0));
   const overallPercent = promptCount ? Math.round(completed / promptCount * 100) : 0;
@@ -567,6 +570,10 @@ function renderParallelRun(run) {
         '<div class="parallel-worker-meta"><strong>' + workerCompleted + ' / ' + total + ' prompts · ' +
         workerPercent + '%</strong><span>' + escapeHtml(detail) + '</span></div></article>';
     }).join("") + '</div>' +
+    (!integrity.valid ? '<p class="parallel-recovery">Saved run is inconsistent · missing tasks: ' +
+      escapeHtml(integrity.missingQueueIds.join(", ") || "none") + ' · duplicate assignments: ' +
+      escapeHtml(integrity.duplicateAssignedIds.join(", ") || "none") +
+      '. Load a new queue to reset this run.</p>' : '') +
     (run.recoveryMessage ? '<p class="parallel-recovery">' + escapeHtml(run.recoveryMessage) + '</p>' : '') +
     (run.failed ? '<p class="parallel-recovery">Failed commands: ' + escapeHtml(run.failed) + '</p>' : '') +
     (hasFailedAssignedPrompts ? '<p class="parallel-recovery">Reset failed commands with Retry before resuming this run.</p>' : '');
@@ -576,10 +583,11 @@ function renderParallelRun(run) {
   const hasIncompleteWork = window.AutoDeveloperParallelUI.hasIncompleteParallelRun(run, queue);
   const resumableStatus = ["interrupted", "stopped", "error"].includes(run.status) && hasIncompleteWork;
   resumeButton.hidden = !resumableStatus;
-  resumeButton.disabled = !resumableStatus || !browserConnected || hasFailedAssignedPrompts ||
-    ["running", "paused", "stopping"].includes(lastState && lastState.status);
-  resumeButton.title = hasFailedAssignedPrompts
-    ? "Reset failed commands with Retry before resuming."
+  resumeButton.disabled = !resumableStatus || !integrity.valid || !browserConnected || hasFailedAssignedPrompts ||
+    parallelActionBusy || ["running", "paused", "stopping"].includes(lastState && lastState.status);
+  resumeButton.title = !integrity.valid
+    ? "Load a new queue to clear missing or duplicated task assignments."
+    : hasFailedAssignedPrompts ? "Reset failed commands with Retry before resuming."
     : !browserConnected ? "Reconnect the same ChatGPT conversations before resuming."
     : "";
 
