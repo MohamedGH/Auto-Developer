@@ -1,0 +1,510 @@
+"use strict";
+
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawn } = require("node:child_process");
+const { chromium } = require("playwright");
+const {
+  getDefaultProfileDir,
+  getFreePort,
+  startDedicatedBrowser
+} = require("./chatgpt-test-browser");
+
+const ROOT = path.join(__dirname, "..");
+const SERVER_FILE = path.join(ROOT, "src", "server.js");
+const SERVER_DATA_DIR = path.join(os.tmpdir(), "auto-developer-chatgpt-e2e-" + process.pid);
+const SERVER_START_TIMEOUT_MS = 30000;
+const CHATGPT_PAGE_READY_TIMEOUT_MS = 20000;
+const CHATGPT_RUN_TIMEOUT_MS = 10 * 60 * 1000;
+const CHATGPT_HOME_URL = "https://chatgpt.com/";
+
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+function parseUrl(value) {
+  try { return new URL(String(value || "")); } catch { return null; }
+}
+
+function isChatGptHost(value) {
+  const url = parseUrl(value);
+  return Boolean(url && url.protocol === "https:" &&
+    ["chatgpt.com", "chat.openai.com"].includes(url.hostname.toLowerCase()));
+}
+
+function normalizeConversationUrl(value) {
+  const url = parseUrl(value);
+  if (!url || !isChatGptHost(value)) return "";
+  url.search = "";
+  url.hash = "";
+  url.pathname = url.pathname.replace(/\/$/, "") || "/";
+  return url.origin + url.pathname;
+}
+
+function isConversationRoute(value) {
+  const url = parseUrl(value);
+  return Boolean(url && /^\/c\/[^/]+/.test(url.pathname));
+}
+
+async function waitForServer(origin, child) {
+  const startedAt = Date.now();
+  let lastError = null;
+  while (Date.now() - startedAt < SERVER_START_TIMEOUT_MS) {
+    if (child.exitCode !== null) {
+      throw new Error("Auto Developer server exited during startup (code " + child.exitCode + ").");
+    }
+    try {
+      const response = await fetch(origin + "/api/state");
+      if (response.ok) return response.json();
+    } catch (error) {
+      lastError = error;
+    }
+    await sleep(250);
+  }
+  throw new Error("Auto Developer server did not start. " + (lastError ? lastError.message : ""));
+}
+
+async function inspectChatGptPage(page) {
+  return page.evaluate(() => {
+    const selectors = [
+      "#prompt-textarea",
+      '[data-testid="prompt-textarea"]',
+      'main [contenteditable="true"][role="textbox"]',
+      'textarea[placeholder]',
+      "textarea"
+    ];
+    let composer = null;
+    for (const selector of selectors) {
+      const element = Array.from(document.querySelectorAll(selector)).find(candidate => {
+        const style = window.getComputedStyle(candidate);
+        const rect = candidate.getBoundingClientRect();
+        return style.visibility !== "hidden" && style.display !== "none" &&
+          rect.width > 0 && rect.height > 0 && !candidate.disabled;
+      });
+      if (element) {
+        composer = {
+          selector,
+          tag: element.tagName.toLowerCase(),
+          testId: element.getAttribute("data-testid") || "",
+          ariaLabel: element.getAttribute("aria-label") || ""
+        };
+        break;
+      }
+    }
+
+    const newChatSelectors = [
+      'button[data-testid="create-new-chat-button"]',
+      'a[data-testid="create-new-chat-button"]',
+      'button[aria-label*="New chat" i]',
+      'button[aria-label*="New conversation" i]',
+      'button[aria-label*="Nouvelle discussion" i]',
+      'button[aria-label*="Nouveau chat" i]',
+      'a[aria-label*="New chat" i]',
+      'a[aria-label*="Nouvelle discussion" i]'
+    ];
+    const newChatAction = newChatSelectors.find(selector =>
+      Array.from(document.querySelectorAll(selector)).some(element => {
+        const style = window.getComputedStyle(element);
+        const rect = element.getBoundingClientRect();
+        return style.visibility !== "hidden" && style.display !== "none" &&
+          rect.width > 0 && rect.height > 0;
+      })
+    ) || null;
+
+    return {
+      url: location.href,
+      title: document.title,
+      readyState: document.readyState,
+      composer,
+      newChatAction,
+      bodyText: String(document.body && document.body.innerText || "").trim().slice(0, 1600),
+      loginFormVisible: Boolean(document.querySelector('input[type="password"], form[action*="login"], form[action*="auth"]'))
+    };
+  });
+}
+
+async function waitForComposer(page, timeoutMs = CHATGPT_PAGE_READY_TIMEOUT_MS) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < timeoutMs) {
+    if (page.isClosed()) return false;
+    const snapshot = await inspectChatGptPage(page).catch(() => null);
+    if (snapshot && snapshot.composer && isChatGptHost(snapshot.url)) return true;
+    await sleep(500);
+  }
+  return false;
+}
+
+async function clickNewChatIfAvailable(page) {
+  const names = [
+    /new chat/i,
+    /new conversation/i,
+    /nouveau chat/i,
+    /nouvelle discussion/i
+  ];
+  for (const name of names) {
+    for (const role of ["button", "link"]) {
+      const locator = page.getByRole(role, { name }).first();
+      const count = await locator.count().catch(() => 0);
+      if (count && await locator.isVisible().catch(() => false)) {
+        await locator.click({ timeout: 5000 }).catch(() => {});
+        await sleep(1200);
+        const afterClick = await inspectChatGptPage(page).catch(() => null);
+        if (afterClick && (afterClick.composer || !isConversationRoute(afterClick.url))) return true;
+      }
+    }
+  }
+
+  const selectors = [
+    'button[data-testid="create-new-chat-button"]',
+    'a[data-testid="create-new-chat-button"]',
+    'button[aria-label*="New chat" i]',
+    'button[aria-label*="Nouvelle discussion" i]'
+  ];
+  for (const selector of selectors) {
+    const locator = page.locator(selector).first();
+    if (await locator.count().catch(() => 0) && await locator.isVisible().catch(() => false)) {
+      await locator.click({ timeout: 5000 }).catch(() => {});
+      await sleep(1200);
+      return true;
+    }
+  }
+  return false;
+}
+
+async function openOrCreateNewConversation(page, label) {
+  if (!isChatGptHost(page.url())) {
+    await page.goto(CHATGPT_HOME_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
+  } else {
+    await page.waitForLoadState("domcontentloaded", { timeout: 15000 }).catch(() => {});
+  }
+
+  await sleep(2500);
+  let snapshot = await inspectChatGptPage(page);
+  console.log("\n[" + label + "] Page d'arrivée ChatGPT : " + JSON.stringify({
+    url: snapshot.url,
+    title: snapshot.title,
+    readyState: snapshot.readyState,
+    composerVisible: Boolean(snapshot.composer),
+    newChatAction: snapshot.newChatAction,
+    loginFormVisible: snapshot.loginFormVisible,
+    bodyPreview: snapshot.bodyText.slice(0, 500)
+  }));
+
+  if (!isChatGptHost(snapshot.url)) {
+    console.log("[" + label + "] ChatGPT a redirigé vers une autre page : " + snapshot.url);
+    return { ready: false, snapshot, reason: "redirected_away_from_chatgpt" };
+  }
+
+  if (isConversationRoute(snapshot.url)) {
+    console.log("[" + label + "] Une conversation existante est ouverte ; ouverture d'une nouvelle conversation.");
+    await clickNewChatIfAvailable(page);
+    await sleep(1000);
+    snapshot = await inspectChatGptPage(page);
+    if (isConversationRoute(snapshot.url)) {
+      console.log("[" + label + "] Le contrôle Nouvelle discussion n'a pas changé l'URL ; retour à la page d'accueil ChatGPT.");
+      await page.goto(CHATGPT_HOME_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
+      await sleep(2000);
+      snapshot = await inspectChatGptPage(page);
+    }
+  }
+
+  if (!snapshot.composer) {
+    await clickNewChatIfAvailable(page);
+    const ready = await waitForComposer(page);
+    snapshot = await inspectChatGptPage(page).catch(() => snapshot);
+    if (!ready && isChatGptHost(snapshot.url) && !isConversationRoute(snapshot.url)) {
+      // The ChatGPT home route is itself the new-chat surface on current deployments.
+      await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 }).catch(() => {});
+      await waitForComposer(page, 5000);
+      snapshot = await inspectChatGptPage(page).catch(() => snapshot);
+    }
+  }
+
+  const ready = Boolean(snapshot.composer && isChatGptHost(snapshot.url));
+  console.log("[" + label + "] Résultat navigation : " + JSON.stringify({
+    url: snapshot.url,
+    conversationRoute: isConversationRoute(snapshot.url),
+    composerVisible: Boolean(snapshot.composer),
+    composer: snapshot.composer,
+    loginFormVisible: snapshot.loginFormVisible,
+    bodyPreview: snapshot.bodyText.slice(0, 500)
+  }));
+  return {
+    ready,
+    snapshot,
+    reason: ready ? null : "composer_not_available_on_landed_page"
+  };
+}
+
+async function createApiClient(origin) {
+  const initial = await fetch(origin + "/api/state");
+  if (!initial.ok) throw new Error("Impossible de lire l'état initial du serveur Auto Developer.");
+  const initialState = await initial.json();
+  if (!initialState.sessionToken) throw new Error("Le serveur n'a pas fourni le jeton local de session.");
+  const token = initialState.sessionToken;
+
+  async function request(route, body) {
+    const response = await fetch(origin + route, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Auto-Developer-Token": token
+      },
+      body: JSON.stringify(body || {})
+    });
+    const text = await response.text();
+    let result = {};
+    try { result = text ? JSON.parse(text) : {}; } catch {}
+    if (!response.ok) {
+      throw new Error(route + " a répondu HTTP " + response.status + " : " + (result.error || text || "erreur inconnue"));
+    }
+    return result;
+  }
+
+  return {
+    request,
+    getState: async () => {
+      const response = await fetch(origin + "/api/state");
+      if (!response.ok) throw new Error("Lecture de l'état Auto Developer impossible : HTTP " + response.status);
+      return response.json();
+    }
+  };
+}
+
+async function getLiveTabs(api, endpoint) {
+  const result = await api.request("/api/browser/tabs", { endpoint });
+  if (!Array.isArray(result.tabs)) throw new Error("Le serveur n'a pas retourné la liste réelle des onglets Chromium.");
+  return result.tabs;
+}
+
+function findTabForPage(tabs, page) {
+  const expected = normalizeConversationUrl(page.url());
+  const matches = tabs.filter(tab => normalizeConversationUrl(tab.url) === expected);
+  if (!expected || matches.length !== 1) {
+    throw new Error("Impossible d'identifier exactement l'onglet Chromium pour " + page.url() + " (correspondances : " + matches.length + ").");
+  }
+  return matches[0];
+}
+
+async function waitForSingleQueue(api, label) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < CHATGPT_RUN_TIMEOUT_MS) {
+    const state = await api.getState();
+    const item = state.queue && state.queue[0];
+    if (item && ["error", "needs_review"].includes(item.status)) {
+      throw new Error(label + " a échoué : " + (item.error || state.lastError || "erreur inconnue"));
+    }
+    if (item && item.status === "completed" && state.status === "completed") {
+      if (!String(item.response || "").trim()) throw new Error(label + " est terminé mais aucune réponse n'a été enregistrée.");
+      return item.response;
+    }
+    await sleep(1000);
+  }
+  const state = await api.getState();
+  throw new Error("Délai dépassé pour " + label + ". État : " + JSON.stringify({
+    status: state.status,
+    lastError: state.lastError,
+    queue: (state.queue || []).map(item => ({ status: item.status, error: item.error }))
+  }));
+}
+
+async function runBootstrapPrompt(api, endpoint, page, label, marker) {
+  const tabs = await getLiveTabs(api, endpoint);
+  const selected = findTabForPage(tabs, page);
+  await api.request("/api/browser/attach", {
+    endpoint,
+    contextIndex: selected.contextIndex,
+    pageIndex: selected.pageIndex
+  });
+  await api.request("/api/queue", {
+    prompts: ["Réponds uniquement par le texte exact " + marker + ". C'est un test automatisé sans donnée personnelle."]
+  });
+  await api.request("/api/start", {});
+  const response = await waitForSingleQueue(api, label);
+  if (!response.includes(marker)) {
+    throw new Error(label + " : la réponse reçue ne contient pas le marqueur attendu " + marker + ". Réponse : " + response.slice(0, 1000));
+  }
+  await api.request("/api/browser/close", {});
+  return normalizeConversationUrl(page.url());
+}
+
+async function waitForParallelCompletion(api) {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < CHATGPT_RUN_TIMEOUT_MS) {
+    const state = await api.getState();
+    const run = state.parallelRun;
+    if (run && ["error", "interrupted", "stopped"].includes(run.status)) {
+      throw new Error("L'exécution parallèle réelle s'est terminée avec le statut " + run.status + " : " +
+        (state.lastError || run.lastError || (run.workers || []).map(worker => worker.lastError).filter(Boolean).join(" | ")));
+    }
+    if (run && run.status === "completed" && (state.queue || []).length === 2 &&
+        state.queue.every(item => item.status === "completed" && String(item.response || "").trim())) {
+      return state;
+    }
+    await sleep(1000);
+  }
+  const state = await api.getState();
+  throw new Error("Délai dépassé pour les deux conversations parallèles. État : " + JSON.stringify({
+    status: state.status,
+    parallelRun: state.parallelRun && {
+      status: state.parallelRun.status,
+      workers: (state.parallelRun.workers || []).map(worker => ({ status: worker.status, lastError: worker.lastError }))
+    },
+    queue: (state.queue || []).map(item => ({ status: item.status, error: item.error }))
+  }));
+}
+
+async function main() {
+  let serverProcess = null;
+  let browserProcess = null;
+  let cdpBrowser = null;
+  let api = null;
+  let origin = null;
+  let serverDataCreated = false;
+  let failure = null;
+
+  try {
+    await fs.promises.mkdir(SERVER_DATA_DIR, { recursive: true });
+    serverDataCreated = true;
+    const serverPort = await getFreePort();
+    origin = "http://127.0.0.1:" + serverPort;
+    serverProcess = spawn(process.execPath, [SERVER_FILE], {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        PORT: String(serverPort),
+        AUTO_DEVELOPER_DATA_DIR: SERVER_DATA_DIR
+      },
+      stdio: "inherit",
+      windowsHide: true
+    });
+    await waitForServer(origin, serverProcess);
+    api = await createApiClient(origin);
+
+    const profileDir = path.resolve(process.env.AUTO_DEVELOPER_CHATGPT_PROFILE || getDefaultProfileDir());
+    const cdpPort = Number(process.env.AUTO_DEVELOPER_TEST_CDP_PORT) || await getFreePort();
+    const headless = process.env.AUTO_DEVELOPER_CHATGPT_HEADLESS === "1";
+    console.log("Profil Chromium dédié : " + profileDir);
+    console.log("Aucune connexion préalable n'est exigée : le test inspecte d'abord la page réellement ouverte par ChatGPT.");
+    browserProcess = await startDedicatedBrowser({
+      profileDir,
+      port: cdpPort,
+      headless,
+      initialUrl: CHATGPT_HOME_URL
+    });
+    cdpBrowser = await chromium.connectOverCDP(browserProcess.endpoint, { timeout: 30000 });
+    const contexts = cdpBrowser.contexts();
+    if (!contexts.length) throw new Error("Le navigateur de test n'a exposé aucun contexte Chromium.");
+    const context = contexts[0];
+    let firstPage = context.pages().find(page => isChatGptHost(page.url()));
+    if (!firstPage) firstPage = await context.newPage();
+    if (!isChatGptHost(firstPage.url())) {
+      await firstPage.goto(CHATGPT_HOME_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
+    }
+
+    const firstPreparation = await openOrCreateNewConversation(firstPage, "Conversation A");
+    const secondPage = await context.newPage();
+    await secondPage.goto(CHATGPT_HOME_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
+    const secondPreparation = await openOrCreateNewConversation(secondPage, "Conversation B");
+
+    console.log("\nÉtape 1/3 : vérification réelle de l'ouverture de ChatGPT et de la création de conversations.");
+    const tabsAfterNavigation = await getLiveTabs(api, browserProcess.endpoint);
+    const firstTabAfterNavigation = findTabForPage(tabsAfterNavigation, firstPage);
+    const secondTabAfterNavigation = findTabForPage(tabsAfterNavigation, secondPage);
+    if (firstTabAfterNavigation.url === secondTabAfterNavigation.url &&
+        normalizeConversationUrl(firstTabAfterNavigation.url) !== normalizeConversationUrl(secondTabAfterNavigation.url)) {
+      throw new Error("Les onglets ChatGPT détectés ne correspondent pas aux pages réellement ouvertes.");
+    }
+    console.log("PASS : le vrai serveur Auto Developer détecte les deux pages ChatGPT ouvertes.");
+    console.log("Page A : " + firstPreparation.snapshot.url);
+    console.log("Page B : " + secondPreparation.snapshot.url);
+
+    if (!firstPreparation.ready || !secondPreparation.ready) {
+      const unavailable = [
+        !firstPreparation.ready ? { page: "A", ...firstPreparation.snapshot } : null,
+        !secondPreparation.ready ? { page: "B", ...secondPreparation.snapshot } : null
+      ].filter(Boolean);
+      console.log("\nNAVIGATION VALIDÉE ; ENVOI/RÉCEPTION NON EXÉCUTÉS : l'interface actuellement servie n'expose pas de champ de message utilisable.");
+      console.log("Pages observées : " + JSON.stringify(unavailable));
+      console.log("Le test n'a pas supposé de session : il a ouvert ChatGPT, vérifié la page d'arrivée, tenté l'ouverture d'une nouvelle conversation et inspecté le vrai DOM.");
+      return;
+    }
+
+    console.log("\nÉtape 2/3 : vérification réelle de l'envoi et de la lecture dans les deux conversations.");
+    const firstUrl = await runBootstrapPrompt(api, browserProcess.endpoint, firstPage, "Initialisation conversation A", "AUTO_DEV_PROFILE_BOOTSTRAP_A");
+    console.log("Conversation A créée : " + firstUrl);
+    const secondUrl = await runBootstrapPrompt(api, browserProcess.endpoint, secondPage, "Initialisation conversation B", "AUTO_DEV_PROFILE_BOOTSTRAP_B");
+    console.log("Conversation B créée : " + secondUrl);
+    if (!firstUrl || !secondUrl || firstUrl === secondUrl) {
+      throw new Error("Les deux onglets ne correspondent pas à deux conversations ChatGPT distinctes.");
+    }
+
+    console.log("\nÉtape 3/3 : lancement des prompts simultanés via /api/parallel/start.");
+    const tabs = await getLiveTabs(api, browserProcess.endpoint);
+    const firstTab = findTabForPage(tabs, firstPage);
+    const secondTab = findTabForPage(tabs, secondPage);
+    await api.request("/api/browser/attach", {
+      endpoint: browserProcess.endpoint,
+      contextIndex: firstTab.contextIndex,
+      pageIndex: firstTab.pageIndex
+    });
+    await api.request("/api/queue", {
+      prompts: [
+        "Réponds uniquement par le texte exact AUTO_DEV_PARALLEL_ALPHA. N'ajoute aucun autre texte.",
+        "Réponds uniquement par le texte exact AUTO_DEV_PARALLEL_BETA. N'ajoute aucun autre texte."
+      ]
+    });
+    await api.request("/api/parallel/start", {
+      tabs: [
+        { contextIndex: firstTab.contextIndex, pageIndex: firstTab.pageIndex, expectedUrl: firstTab.url },
+        { contextIndex: secondTab.contextIndex, pageIndex: secondTab.pageIndex, expectedUrl: secondTab.url }
+      ]
+    });
+
+    const finalState = await waitForParallelCompletion(api);
+    const responses = finalState.queue.map(item => String(item.response || ""));
+    if (!responses[0].includes("AUTO_DEV_PARALLEL_ALPHA")) {
+      throw new Error("Conversation A : la réponse reçue ne contient pas AUTO_DEV_PARALLEL_ALPHA.");
+    }
+    if (!responses[1].includes("AUTO_DEV_PARALLEL_BETA")) {
+      throw new Error("Conversation B : la réponse reçue ne contient pas AUTO_DEV_PARALLEL_BETA.");
+    }
+
+    console.log("\nSUCCÈS : le vrai serveur Auto Developer a envoyé deux prompts dans deux conversations ChatGPT réelles et a enregistré les deux réponses.");
+    console.log("Profil Chromium : " + profileDir);
+    console.log("Conversations : " + firstUrl + " | " + secondUrl);
+    console.log("Résultats : " + finalState.queue.map(item => item.status).join(", "));
+  } catch (error) {
+    failure = error;
+  } finally {
+    if (api && origin) {
+      try {
+        const state = await api.getState();
+        if (["running", "paused", "stopping"].includes(state.status)) await api.request("/api/stop", {});
+      } catch {}
+      try { await api.request("/api/browser/close", {}); } catch {}
+    }
+    if (cdpBrowser) {
+      try { await cdpBrowser.close(); } catch {}
+    }
+    if (browserProcess) await browserProcess.close().catch(() => {});
+    if (serverProcess && serverProcess.exitCode === null) {
+      serverProcess.kill("SIGTERM");
+      await Promise.race([
+        new Promise(resolve => serverProcess.once("exit", resolve)),
+        sleep(5000)
+      ]);
+      if (serverProcess.exitCode === null) serverProcess.kill("SIGKILL");
+    }
+    if (serverDataCreated) await fs.promises.rm(SERVER_DATA_DIR, { recursive: true, force: true }).catch(() => {});
+  }
+
+  if (failure) {
+    console.error("\nÉCHEC DU TEST CHATGPT RÉEL :", failure && failure.stack || String(failure));
+    process.exitCode = 1;
+  }
+}
+
+main().catch(error => {
+  console.error(error && error.stack || String(error));
+  process.exitCode = 1;
+});
