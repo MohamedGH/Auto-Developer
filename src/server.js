@@ -2490,8 +2490,8 @@ app.post("/api/parallel/start", async (req, res) => {
 app.post("/api/parallel/resume", async (_req, res) => {
   if (operationBusy()) return res.status(409).json({ error: "Une autre opération est en cours." });
   const parallelRun = state.parallelRun;
-  if (!parallelRun || !["interrupted", "stopped"].includes(parallelRun.status)) {
-    return res.status(409).json({ error: "Aucune exécution parallèle interrompue ou arrêtée à reprendre." });
+  if (!parallelRun || !["interrupted", "stopped", "error"].includes(parallelRun.status)) {
+    return res.status(409).json({ error: "Aucune exécution parallèle interrompue, arrêtée ou échouée à reprendre." });
   }
   if (!runner || !runner.browser || (typeof runner.browser.isConnected === "function" && !runner.browser.isConnected())) {
     return res.status(409).json({ error: "Reconnectez d'abord le navigateur et partagez les mêmes conversations ChatGPT." });
@@ -2532,6 +2532,7 @@ app.post("/api/parallel/resume", async (_req, res) => {
   const operationId = startTrackedOperation("Reprise de l'exécution parallèle ChatGPT", "parallel_resume", "Reconnexion aux conversations sauvegardées et réconciliation de leurs checkpoints.");
   parallelRun.status = "running";
   parallelRun.finishedAt = null;
+  parallelRun.lastError = null;
   state.status = "running";
   state.startedAt = state.startedAt || new Date().toISOString();
   state.finishedAt = null;
