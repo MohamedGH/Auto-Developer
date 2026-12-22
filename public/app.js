@@ -923,7 +923,10 @@ $("parallelTabsSelect").addEventListener("change", updateParallelSelectionFeedba
 $("startParallelBtn").addEventListener("click", async () => {
   const tabs = Array.from($("parallelTabsSelect").selectedOptions).filter(option => option.value).map(option => {
     const [contextIndex, pageIndex] = option.value.split(":").map(Number);
-    return { contextIndex, pageIndex };
+    const detectedTab = detectedChatTabs.find(tab =>
+      Number(tab.contextIndex) === contextIndex && Number(tab.pageIndex) === pageIndex
+    );
+    return { contextIndex, pageIndex, expectedUrl: detectedTab && detectedTab.url || "" };
   });
   if (tabs.length < 2) {
     setNotice("Sélectionnez au moins deux conversations ChatGPT distinctes.", "warning");

@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
+const { MAX_PARALLEL_WORKERS, normalizeChatConversationUrl, assertParallelTabUnchanged, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
 
 function tabs(count = 2) {
   return Array.from({ length: count }, (_value, index) => ({
@@ -15,6 +15,22 @@ function queue(count = 5) {
     status: "pending", response: "", error: null, attempts: 0
   }));
 }
+
+test("rejects stale browser tab indexes when the selected conversation URL changed", () => {
+  assert.equal(normalizeChatConversationUrl("https://chatgpt.com/c/123?model=auto#latest"), "https://chatgpt.com/c/123");
+  assert.equal(assertParallelTabUnchanged(
+    "https://chatgpt.com/c/123?model=auto",
+    "https://chatgpt.com/c/123#latest"
+  ), "https://chatgpt.com/c/123");
+  assert.throws(() => assertParallelTabUnchanged(
+    "https://chatgpt.com/c/123",
+    "https://chatgpt.com/c/456"
+  ), /onglets du navigateur ont changé/i);
+  assert.throws(() => assertParallelTabUnchanged(
+    "https://chatgpt.com/c/123",
+    "https://example.com/"
+  ), /conversation ChatGPT valide/i);
+});
 
 test("accepts two to eight distinct ChatGPT tabs", () => {
   assert.equal(normalizeParallelTabs(tabs(2)).length, 2);

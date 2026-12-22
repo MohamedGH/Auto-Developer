@@ -5,6 +5,30 @@ const MAX_PARALLEL_WORKERS = 8;
 const ACTIVE_RUN_STATUSES = new Set(["starting", "running", "paused", "stopping"]);
 const ACTIVE_WORKER_STATUSES = new Set(["starting", "running", "paused", "stopping"]);
 
+function normalizeChatConversationUrl(value) {
+  try {
+    const parsed = new URL(String(value || ""));
+    if (!["chatgpt.com", "chat.openai.com"].includes(parsed.hostname.toLowerCase())) return "";
+    parsed.search = "";
+    parsed.hash = "";
+    return parsed.origin + (parsed.pathname.replace(/\/$/, "") || "/");
+  } catch {
+    return "";
+  }
+}
+
+function assertParallelTabUnchanged(expectedUrl, actualUrl) {
+  const expected = normalizeChatConversationUrl(expectedUrl);
+  const actual = normalizeChatConversationUrl(actualUrl);
+  if (!expected || !actual) {
+    throw new Error("Un onglet sélectionné n'est plus une conversation ChatGPT valide. Recherchez à nouveau les onglets avant de démarrer.");
+  }
+  if (expected !== actual) {
+    throw new Error("Les onglets du navigateur ont changé depuis leur détection. Recherchez à nouveau les conversations avant de démarrer pour éviter d'envoyer un prompt au mauvais onglet.");
+  }
+  return actual;
+}
+
 function normalizeParallelTabs(tabs) {
   if (!Array.isArray(tabs) || tabs.length < 2) throw new Error("Sélectionnez au moins deux conversations ChatGPT pour lancer une exécution parallèle.");
   if (tabs.length > MAX_PARALLEL_WORKERS) throw new Error("La limite est de " + MAX_PARALLEL_WORKERS + " conversations simultanées.");
@@ -142,4 +166,4 @@ function recoverParallelRun(run, queue, now = new Date().toISOString()) {
   return { status: "interrupted", recoveredWorkers, message: run.recoveryMessage };
 }
 
-module.exports = { MAX_PARALLEL_WORKERS, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun };
+module.exports = { MAX_PARALLEL_WORKERS, normalizeChatConversationUrl, assertParallelTabUnchanged, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun };

@@ -40,6 +40,15 @@ test("dashboard exposes multi-chat selection, parallel start, worker monitoring 
 });
 
 
+test("parallel start submits the detected tab URL so the server can reject stale tab indexes", () => {
+  const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const parallel = fs.readFileSync(path.join(root, "src", "parallel-execution.js"), "utf8");
+  assert.ok(app.includes("expectedUrl: detectedTab && detectedTab.url ||"));
+  assert.ok(server.includes("assertParallelTabUnchanged(selection && selection.expectedUrl, actualUrl)"));
+  assert.ok(parallel.includes("Les onglets du navigateur ont changé depuis leur détection"));
+});
+
 test("parallel stopped runs can resume and retry resets the associated worker for recovery", () => {
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
   const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");

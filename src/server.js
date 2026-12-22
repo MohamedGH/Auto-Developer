@@ -15,7 +15,7 @@ const { isOperationBusy } = require("./operation-guard");
 const { recoverInterruptedOperationState } = require("./operation-recovery");
 const { diagnoseStalledOperation, getRecoveryBackoff } = require("./operation-watchdog");
 const { createValidationRecoveryState, getValidationRecoveryDelay, canRetryValidationRecovery, isSafelyResumableValidation } = require("./validation-recovery");
-const { normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
+const { assertParallelTabUnchanged, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -2428,7 +2428,9 @@ app.post("/api/parallel/start", async (req, res) => {
       const pageIndex = Number(selection && selection.pageIndex);
       const selected = selectBrowserPage(runner.browser, contextIndex, pageIndex);
       if (selected.page.isClosed()) throw new Error("Un onglet sélectionné est fermé. Actualisez la détection des conversations.");
-      return { contextIndex, pageIndex, title: "", url: selected.page.url() };
+      const actualUrl = selected.page.url();
+      assertParallelTabUnchanged(selection && selection.expectedUrl, actualUrl);
+      return { contextIndex, pageIndex, title: "", url: actualUrl };
     });
     for (let i = 0; i < tabDetails.length; i++) {
       const selected = selectBrowserPage(runner.browser, tabDetails[i].contextIndex, tabDetails[i].pageIndex);
