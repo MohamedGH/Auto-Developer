@@ -24,9 +24,14 @@ function normalizeParallelTabs(tabs) {
   const seenIndexes = new Set();
   const seenUrls = new Set();
   return tabs.map((tab, index) => {
-    const contextIndex = Number(tab && tab.contextIndex);
-    const pageIndex = Number(tab && tab.pageIndex);
-    if (!Number.isInteger(contextIndex) || contextIndex < 0 || !Number.isInteger(pageIndex) || pageIndex < 0) {
+    const rawContextIndex = tab && tab.contextIndex;
+    const rawPageIndex = tab && tab.pageIndex;
+    const validIndex = value => (typeof value === "number" ||
+      (typeof value === "string" && /^\d+$/.test(value.trim()))) &&
+      Number.isSafeInteger(Number(value)) && Number(value) >= 0;
+    const contextIndex = Number(rawContextIndex);
+    const pageIndex = Number(rawPageIndex);
+    if (!tab || typeof tab !== "object" || !validIndex(rawContextIndex) || !validIndex(rawPageIndex)) {
       throw new Error("La conversation sélectionnée " + (index + 1) + " ne possède pas un identifiant d'onglet valide.");
     }
     const key = contextIndex + ":" + pageIndex;
@@ -92,6 +97,105 @@ function getParallelRunItems(run, queue) {
   return workerIds.map(id => byId.get(id)).filter(Boolean);
 }
 
+function getParallelRunIntegrity(run, queue) {
+  const workers = Array.isArray(run && run.workers) ? run.workers : [];
+  const items = Array.isArray(queue) ? queue : [];
+  const queueIds = new Set();
+  const duplicateQueueIds = new Set();
+  const invalidQueueEntries = [];
+  for (const [index, item] of items.entries()) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      invalidQueueEntries.push(index);
+      continue;
+    }
+    const id = item.id === undefined || item.id === null ? "" : String(item.id).trim();
+    if (!id) { invalidQueueEntries.push(index); continue; }
+    if (queueIds.has(id)) duplicateQueueIds.add(id);
+    queueIds.add(id);
+  }
+
+  const workerIds = new Set();
+  const duplicateWorkerIds = new Set();
+  const assignedIds = new Set();
+  const duplicateAssignedIds = new Set();
+  const missingQueueIds = new Set();
+  const invalidWorkers = [];
+  for (const [index, worker] of workers.entries()) {
+    if (!worker || typeof worker !== "object" || Array.isArray(worker)) {
+      invalidWorkers.push(index);
+      continue;
+    }
+    const workerId = worker.id === undefined || worker.id === null ? "" : String(worker.id).trim();
+    if (!workerId) invalidWorkers.push(index);
+    else if (workerIds.has(workerId)) duplicateWorkerIds.add(workerId);
+    else workerIds.add(workerId);
+    if (!Array.isArray(worker.itemIds)) { invalidWorkers.push(index); continue; }
+    for (const rawId of worker.itemIds) {
+      const id = rawId === undefined || rawId === null ? "" : String(rawId).trim();
+      if (!id) { invalidWorkers.push(index); continue; }
+      if (assignedIds.has(id)) duplicateAssignedIds.add(id);
+      assignedIds.add(id);
+      if (!queueIds.has(id)) missingQueueIds.add(id);
+    }
+  }
+  return {
+    valid: invalidQueueEntries.length === 0 && invalidWorkers.length === 0 &&
+      duplicateQueueIds.size === 0 && duplicateWorkerIds.size === 0 &&
+      duplicateAssignedIds.size === 0 && missingQueueIds.size === 0,
+    assignedCount: assignedIds.size,
+    invalidQueueEntries,
+    invalidWorkers,
+    duplicateQueueIds: Array.from(duplicateQueueIds),
+    duplicateWorkerIds: Array.from(duplicateWorkerIds),
+    duplicateAssignedIds: Array.from(duplicateAssignedIds),
+    missingQueueIds: Array.from(missingQueueIds)
+  };
+}
+
+const PARALLEL_RUN_TRANSITIONS = Object.freeze({
+  starting: ["running", "error", "interrupted"],
+  running: ["paused", "stopping", "completed", "error", "interrupted"],
+  paused: ["running", "stopping", "completed", "error", "interrupted"],
+  stopping: ["stopped", "completed", "error", "interrupted"],
+  interrupted: ["running"],
+  stopped: ["running"],
+  error: ["running", "interrupted"],
+  completed: []
+});
+
+function transitionParallelRun(run, nextStatus, now = new Date().toISOString()) {
+  if (!run || typeof run !== "object") throw new Error("Exécution parallèle introuvable.");
+  const currentStatus = String(run.status || "");
+  if (currentStatus === nextStatus) return nextStatus;
+  const allowed = PARALLEL_RUN_TRANSITIONS[currentStatus] || [];
+  if (!allowed.includes(nextStatus)) {
+    throw new Error("Transition parallèle interdite : " + (currentStatus || "inconnu") + " → " + nextStatus + ".");
+  }
+  run.status = nextStatus;
+  if (["completed", "error", "interrupted", "stopped"].includes(nextStatus)) run.finishedAt = now;
+  else if (nextStatus === "running") run.finishedAt = null;
+  return nextStatus;
+}
+
+function markParallelRunForRetry(run, itemId, queue) {
+  if (!run || !Array.isArray(run.workers)) return false;
+  const normalizedId = itemId === undefined || itemId === null ? "" : String(itemId);
+  const worker = run.workers.find(record =>
+    Array.isArray(record && record.itemIds) && record.itemIds.some(id => String(id) === normalizedId)
+  );
+  if (!worker) return false;
+  worker.status = "interrupted";
+  worker.currentPrompt = null;
+  worker.lastError = null;
+  worker.finishedAt = null;
+  if (run.status !== "interrupted") transitionParallelRun(run, "interrupted");
+  const progress = getParallelRunProgress(run, queue);
+  run.completed = progress.completed;
+  run.failed = progress.failed;
+  run.lastError = null;
+  return true;
+}
+
 function refreshParallelWorkerConversationUrl(record, value) {
   if (!record || typeof record !== "object" || !record.tab || typeof record.tab !== "object") return false;
   const normalizedUrl = normalizeChatConversationUrl(value);
@@ -134,8 +238,7 @@ function recoverParallelRun(run, queue, now = new Date().toISOString()) {
     recoveredWorkers.push(worker.id);
   }
   if (!recoveredWorkers.length) return null;
-  run.status = "interrupted";
-  run.finishedAt = now;
+  transitionParallelRun(run, "interrupted", now);
   run.recoveredAt = now;
   run.recoveryMessage = "Chaque conversation peut être reprise séparément après reconnexion au navigateur. Les prompts dont l'envoi est ambigu ne seront pas renvoyés automatiquement.";
   const progress = getParallelRunProgress(run, items);
@@ -144,4 +247,9 @@ function recoverParallelRun(run, queue, now = new Date().toISOString()) {
   return { status: "interrupted", recoveredWorkers, message: run.recoveryMessage };
 }
 
-module.exports = { MAX_PARALLEL_WORKERS, normalizeChatConversationUrl, assertParallelTabUnchanged, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun };
+module.exports = {
+  MAX_PARALLEL_WORKERS, normalizeChatConversationUrl, assertParallelTabUnchanged,
+  normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress,
+  getParallelRunIntegrity, transitionParallelRun, markParallelRunForRetry,
+  refreshParallelWorkerConversationUrl, recoverParallelRun
+};

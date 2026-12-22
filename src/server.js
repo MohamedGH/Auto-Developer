@@ -15,7 +15,11 @@ const { isOperationBusy } = require("./operation-guard");
 const { recoverInterruptedOperationState } = require("./operation-recovery");
 const { diagnoseStalledOperation, getRecoveryBackoff } = require("./operation-watchdog");
 const { createValidationRecoveryState, getValidationRecoveryDelay, canRetryValidationRecovery, isSafelyResumableValidation } = require("./validation-recovery");
-const { assertParallelTabUnchanged, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
+const {
+  assertParallelTabUnchanged, normalizeParallelTabs, createParallelRun, getParallelRunItems,
+  getParallelRunProgress, getParallelRunIntegrity, transitionParallelRun, markParallelRunForRetry,
+  refreshParallelWorkerConversationUrl, recoverParallelRun
+} = require("./parallel-execution");
 const { isTrustedLocalRequest } = require("./local-request");
 const { normalizeChatConversationUrl } = require("./chatgpt-url");
 
@@ -2395,8 +2399,7 @@ async function executeParallelRun(parallelRunId, operationId, runtimes) {
     const runItems = getParallelRunItems(state.parallelRun, state.queue);
     const failedItems = runItems.filter(item => ["error", "needs_review"].includes(item.status));
     const progress = getParallelRunProgress(state.parallelRun, state.queue);
-    state.parallelRun.status = finalStatus;
-    state.parallelRun.finishedAt = new Date().toISOString();
+    transitionParallelRun(state.parallelRun, finalStatus, new Date().toISOString());
     state.parallelRun.completed = progress.completed;
     state.parallelRun.failed = progress.failed;
     state.status = finalStatus;
@@ -2425,9 +2428,14 @@ app.post("/api/parallel/start", async (req, res) => {
   if (!runner || !runner.browser || (typeof runner.browser.isConnected === "function" && !runner.browser.isConnected())) {
     return res.status(409).json({ error: "Connectez d'abord Chrome/Edge avec l'extension Playwright ou le port de débogage, puis sélectionnez au moins deux onglets ChatGPT." });
   }
-  if (state.parallelRun && ["interrupted", "stopped", "error"].includes(state.parallelRun.status) &&
-      getParallelRunItems(state.parallelRun, state.queue).some(item => item.status !== "completed")) {
-    return res.status(409).json({ error: "Une exécution parallèle inachevée existe déjà. Reprenez-la ou réinitialisez ses commandes en échec avant de lancer une nouvelle exécution." });
+  if (state.parallelRun && ["interrupted", "stopped", "error"].includes(state.parallelRun.status)) {
+    const integrity = getParallelRunIntegrity(state.parallelRun, state.queue);
+    if (!integrity.valid) {
+      return res.status(409).json({ error: "L'exécution parallèle précédente référence des commandes absentes ou dupliquées. Rechargez une nouvelle file pour repartir sur un état cohérent." });
+    }
+    if (getParallelRunItems(state.parallelRun, state.queue).some(item => item.status !== "completed")) {
+      return res.status(409).json({ error: "Une exécution parallèle inachevée existe déjà. Reprenez-la ou réinitialisez ses commandes en échec avant de lancer une nouvelle exécution." });
+    }
   }
   const requestedTabs = req.body && req.body.tabs;
   if (!Array.isArray(requestedTabs)) return res.status(400).json({ error: "Sélectionnez les conversations ChatGPT à utiliser en parallèle." });
@@ -2459,7 +2467,7 @@ app.post("/api/parallel/start", async (req, res) => {
   try { parallelRun = createParallelRun({ queue: state.queue, tabs: tabDetails, runId: crypto.randomUUID() }); }
   catch (error) { return res.status(400).json({ error: error.message }); }
   const operationId = startTrackedOperation("Exécution parallèle ChatGPT", "parallel_start", "Répartition des commandes entre " + parallelRun.workers.length + " conversations.");
-  parallelRun.status = "running";
+  transitionParallelRun(parallelRun, "running");
   state.parallelRun = parallelRun;
   state.status = "running";
   state.startedAt = new Date().toISOString();
@@ -2485,9 +2493,8 @@ app.post("/api/parallel/start", async (req, res) => {
     parallelRuntime = { id: parallelRun.id, workers: runtimes.map(runtime => runtime.worker) };
     await Promise.all(runtimes.map(runtime => runtime.worker.waitForComposer(15000)));
   } catch (error) {
-    parallelRun.status = "error";
+    transitionParallelRun(parallelRun, "error", new Date().toISOString());
     parallelRun.lastError = error.message;
-    parallelRun.finishedAt = new Date().toISOString();
     for (const record of parallelRun.workers) {
       record.status = "error";
       record.currentPrompt = null;
@@ -2514,6 +2521,10 @@ app.post("/api/parallel/resume", async (_req, res) => {
   const parallelRun = state.parallelRun;
   if (!parallelRun || !["interrupted", "stopped", "error"].includes(parallelRun.status)) {
     return res.status(409).json({ error: "Aucune exécution parallèle interrompue, arrêtée ou échouée à reprendre." });
+  }
+  const integrity = getParallelRunIntegrity(parallelRun, state.queue);
+  if (!integrity.valid) {
+    return res.status(409).json({ error: "Reprise impossible : une ou plusieurs commandes affectées sont absentes ou dupliquées. Rechargez une nouvelle file pour supprimer cet état incohérent." });
   }
   if (!runner || !runner.browser || (typeof runner.browser.isConnected === "function" && !runner.browser.isConnected())) {
     return res.status(409).json({ error: "Reconnectez d'abord le navigateur et partagez les mêmes conversations ChatGPT." });
@@ -2552,8 +2563,7 @@ app.post("/api/parallel/resume", async (_req, res) => {
     }
   } catch (error) { return res.status(409).json({ error: error.message }); }
   const operationId = startTrackedOperation("Reprise de l'exécution parallèle ChatGPT", "parallel_resume", "Reconnexion aux conversations sauvegardées et réconciliation de leurs checkpoints.");
-  parallelRun.status = "running";
-  parallelRun.finishedAt = null;
+  transitionParallelRun(parallelRun, "running");
   parallelRun.lastError = null;
   state.status = "running";
   state.startedAt = state.startedAt || new Date().toISOString();
@@ -2567,7 +2577,7 @@ app.post("/api/parallel/resume", async (_req, res) => {
     await Promise.all(runtimes.map(runtime => runtime.worker.waitForComposer(15000)));
   } catch (error) {
     const failedAt = new Date().toISOString();
-    parallelRun.status = "interrupted";
+    transitionParallelRun(parallelRun, "interrupted", failedAt);
     parallelRun.lastError = error.message;
     for (const entry of selectedPages) {
       entry.record.status = "interrupted";
@@ -2620,7 +2630,7 @@ app.post("/api/start", (_req, res) => {
 app.post("/api/pause", (_req, res) => {
   if (parallelRuntime && state.parallelRun && state.parallelRun.status === "running") {
     parallelRuntime.workers.forEach(worker => worker.pause());
-    state.parallelRun.status = "paused"; state.status = "paused"; persist();
+    transitionParallelRun(state.parallelRun, "paused"); state.status = "paused"; persist();
     log({ type: "parallel_queue_paused", parallelRunId: state.parallelRun.id });
     return res.json(publicState());
   }
@@ -2637,7 +2647,7 @@ app.post("/api/pause", (_req, res) => {
 app.post("/api/resume", (_req, res) => {
   if (parallelRuntime && state.parallelRun && state.parallelRun.status === "paused") {
     parallelRuntime.workers.forEach(worker => worker.resume());
-    state.parallelRun.status = "running"; state.status = "running"; persist();
+    transitionParallelRun(state.parallelRun, "running"); state.status = "running"; persist();
     log({ type: "parallel_queue_resumed_after_pause", parallelRunId: state.parallelRun.id });
     return res.json(publicState());
   }
@@ -2654,7 +2664,7 @@ app.post("/api/resume", (_req, res) => {
 app.post("/api/stop", (_req, res) => {
   if (parallelRuntime && state.parallelRun && ["running", "paused"].includes(state.parallelRun.status)) {
     parallelRuntime.workers.forEach(worker => worker.stop());
-    state.parallelRun.status = "stopping"; state.status = "stopping"; persist();
+    transitionParallelRun(state.parallelRun, "stopping"); state.status = "stopping"; persist();
     log({ type: "parallel_queue_stop_requested", parallelRunId: state.parallelRun.id });
     return res.json(publicState());
   }
@@ -2686,20 +2696,9 @@ app.post("/api/retry", (req, res) => {
   state.currentIndex = item.index;
   state.currentPrompt = null;
   state.lastError = null;
-  const parallelWorker = state.parallelRun && state.parallelRun.workers.find(worker =>
-    Array.isArray(worker.itemIds) && worker.itemIds.some(id => String(id) === String(item.id))
-  );
-  if (parallelWorker) {
-    parallelWorker.status = "interrupted";
-    parallelWorker.currentPrompt = null;
-    parallelWorker.lastError = null;
-    parallelWorker.finishedAt = null;
-    state.parallelRun.status = "interrupted";
-    state.parallelRun.lastError = null;
-    state.parallelRun.finishedAt = null;
+  const parallelRetry = state.parallelRun && markParallelRunForRetry(state.parallelRun, item.id, state.queue);
+  if (parallelRetry) {
     const progress = getParallelRunProgress(state.parallelRun, state.queue);
-    state.parallelRun.completed = progress.completed;
-    state.parallelRun.failed = progress.failed;
     state.completed = progress.completed;
     state.status = "interrupted";
   } else {
