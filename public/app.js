@@ -417,7 +417,7 @@ function updateParallelSelectionFeedback() {
   const connected = lastState && ["ready", "selecting"].includes(lastState.browserStatus) &&
     ["extension", "attached"].includes(lastState.browserMode);
   const active = lastState && ["running", "paused", "stopping"].includes(lastState.status);
-  const interrupted = lastState && lastState.parallelRun && lastState.parallelRun.status === "interrupted";
+  const interrupted = lastState && lastState.parallelRun && ["interrupted", "stopped"].includes(lastState.parallelRun.status);
   let message = selected.length + " conversation(s) selected · " + pending + " prompt(s) pending.";
   let ready = true;
   if (selected.length < 2) { message += " Select at least 2 distinct conversations."; ready = false; }
@@ -427,7 +427,7 @@ function updateParallelSelectionFeedback() {
   if (pending < 2) { message += " Load at least 2 pending prompts."; ready = false; }
   if (failed) { message += " Resolve or reset " + failed + " failed task(s) first."; ready = false; }
   if (active) { message += " Another execution is active."; ready = false; }
-  if (interrupted) { message += " Resume the interrupted run before starting a new one."; ready = false; }
+  if (interrupted) { message += " Resume the interrupted or stopped run before starting a new one."; ready = false; }
   if (ready) message += " Ready to start.";
   feedback.textContent = message;
   feedback.className = "parallel-feedback " + (ready ? "success" : "info");

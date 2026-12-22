@@ -30,6 +30,11 @@ test("starting multi-chat reports progress, per-conversation assignments and fai
   assert.match(app, /No parallel run was confirmed/);
 });
 
+test("a stopped parallel run blocks a new start and directs the user to resume", () => {
+  assert.match(app, /\["interrupted", "stopped"\]\.includes\(lastState\.parallelRun\.status\)/);
+  assert.match(app, /Resume the interrupted or stopped run before starting a new one/);
+});
+
 test("multi-chat feedback has distinct informational, success and error states", () => {
   assert.match(css, /\.parallel-feedback\.info/);
   assert.match(css, /\.parallel-feedback\.success/);
