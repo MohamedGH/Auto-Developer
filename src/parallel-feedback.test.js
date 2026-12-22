@@ -30,9 +30,14 @@ test("starting multi-chat reports progress, per-conversation assignments and fai
   assert.match(app, /No parallel run was confirmed/);
 });
 
-test("a stopped parallel run blocks a new start and directs the user to resume", () => {
-  assert.match(app, /\["interrupted", "stopped"\]\.includes\(lastState\.parallelRun\.status\)/);
-  assert.match(app, /Resume the interrupted or stopped run before starting a new one/);
+test("interrupted, stopped and failed parallel runs expose the recovery action", () => {
+  const server = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+  const resumeRoute = server.slice(server.indexOf('app.post("/api/parallel/resume"'), server.indexOf('app.post("/api/start"'));
+  assert.match(app, /\["interrupted", "stopped", "error"\]\.includes\(lastState\.parallelRun\.status\)/);
+  assert.match(app, /Resume the interrupted, stopped or failed run before starting a new one/);
+  assert.match(app, /\["interrupted", "stopped", "error"\]\.includes\(run\.status\)/);
+  assert.match(resumeRoute, /!\["interrupted", "stopped", "error"\]\.includes\(parallelRun\.status\)/);
+  assert.match(html, /Resume interrupted or failed conversations/);
 });
 
 test("multi-chat feedback has distinct informational, success and error states", () => {
