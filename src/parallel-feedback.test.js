@@ -40,6 +40,21 @@ test("interrupted, stopped and failed parallel runs expose the recovery action",
   assert.match(html, /Resume interrupted or failed conversations/);
 });
 
+test("parallel resume stays disabled until failed commands assigned to the run are reset", () => {
+  assert.match(app, /const assignedPromptIds = new Set\(workers\.flatMap\(worker =>/);
+  assert.match(app, /assignedPromptIds\.has\(String\(item\.id\)\).*\["error", "needs_review"\]\.includes\(item\.status\)/);
+  assert.match(app, /resumeButton\.disabled = !resumableStatus \|\| !browserConnected \|\| hasFailedAssignedPrompts/);
+  assert.match(app, /Reset failed commands with Retry before resuming this run/);
+  assert.match(app, /Reset failed commands with Retry before resuming\./);
+});
+
+test("parallel resume confirmation and success feedback cover failed preflight runs", () => {
+  assert.match(app, /Reprendre les conversations parallèles interrompues, arrêtées ou échouées/);
+  assert.match(app, /Les conversations interrompues, arrêtées ou échouées reprennent leurs commandes non terminées/);
+  assert.match(app, /Failed · reset commands to resume/);
+  assert.match(app, /Stopped · resumable/);
+});
+
 test("multi-chat feedback has distinct informational, success and error states", () => {
   assert.match(css, /\.parallel-feedback\.info/);
   assert.match(css, /\.parallel-feedback\.success/);
