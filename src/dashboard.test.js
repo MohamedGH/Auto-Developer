@@ -177,7 +177,8 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 
 
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
-  assert.ok(html.includes('<script src="/app.js?v=frame-marker-scan-1"></script>'));
+  assert.ok(html.includes('<script src="/parallel-ui.js?v=parallel-ux-1"></script>'));
+  assert.ok(html.includes('<script src="/app.js?v=parallel-ux-1"></script>'));
 });
 
 
@@ -288,7 +289,8 @@ test("browser tab discovery accepts only secure canonical ChatGPT origins", () =
 
 test("parallel dashboard warns about duplicate conversations and defaults to unique tabs", () => {
   assert.match(app, /function normalizeChatTabUrl\(value\)/);
-  assert.match(app, /const defaultParallelUrls = new Set\(\)/);
+  assert.ok(app.includes("preservePreviousSelection"));
+  assert.match(app, /selectedUrls\.size < 2/);
   assert.match(app, /hasDuplicateConversations/);
   assert.match(app, /Remove duplicate tabs pointing to the same ChatGPT conversation/);
 });

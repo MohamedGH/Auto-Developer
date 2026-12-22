@@ -15,9 +15,10 @@ test("multi-chat exposes accessible live feedback for selection and start result
 });
 
 test("multi-chat selection feedback updates on every selection change", () => {
-  assert.match(app, /\$\("parallelTabsSelect"\)\.addEventListener\("change", updateParallelSelectionFeedback\)/);
+  assert.match(app, /\$\("parallelTabsSelect"\)\.addEventListener\("change", \(\) => \{/);
+  assert.match(app, /parallelSelectionInitialized = true/);
   assert.match(app, /Select at least 2 distinct conversations/);
-  assert.match(app, /Load at least 2 pending prompts/);
+  assert.match(app, /Load at least 2 valid pending general prompts/);
   assert.match(app, /Connect the browser first/);
   assert.match(app, /Ready to start/);
 });
@@ -33,8 +34,9 @@ test("starting multi-chat reports progress, per-conversation assignments and fai
 test("interrupted, stopped and failed parallel runs expose the recovery action", () => {
   const server = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
   const resumeRoute = server.slice(server.indexOf('app.post("/api/parallel/resume"'), server.indexOf('app.post("/api/start"'));
-  assert.match(app, /\["interrupted", "stopped", "error"\]\.includes\(lastState\.parallelRun\.status\)/);
-  assert.match(app, /Resume the interrupted, stopped or failed run before starting a new one/);
+  assert.match(app, /\["interrupted", "stopped", "error"\]\.includes\(parallelRun\.status\)/);
+  assert.match(app, /hasIncompleteParallelRun\(parallelRun, queue\)/);
+  assert.match(app, /Resume the unfinished parallel run before starting a new one/);
   assert.match(app, /\["interrupted", "stopped", "error"\]\.includes\(run\.status\)/);
   assert.match(resumeRoute, /!\["interrupted", "stopped", "error"\]\.includes\(parallelRun\.status\)/);
   assert.match(html, /Resume interrupted or failed conversations/);
