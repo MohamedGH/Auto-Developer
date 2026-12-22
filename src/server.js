@@ -16,6 +16,7 @@ const { recoverInterruptedOperationState } = require("./operation-recovery");
 const { diagnoseStalledOperation, getRecoveryBackoff } = require("./operation-watchdog");
 const { createValidationRecoveryState, getValidationRecoveryDelay, canRetryValidationRecovery, isSafelyResumableValidation } = require("./validation-recovery");
 const { assertParallelTabUnchanged, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
+const { isTrustedLocalRequest } = require("./local-request");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -529,6 +530,12 @@ function requireLocalToken(req, res, next) {
 }
 
 app.disable("x-powered-by");
+app.use((req, res, next) => {
+  if (!isTrustedLocalRequest(req, PORT)) {
+    return res.status(403).json({ error: "Auto Developer accepts requests only from its localhost dashboard origin." });
+  }
+  next();
+});
 // A full queue may contain 200 prompts of up to 30,000 characters each.
 // 32 MiB leaves room for UTF-8 expansion and JSON serialization overhead.
 const MAX_JSON_BODY_BYTES = 32 * 1024 * 1024;

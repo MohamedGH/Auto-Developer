@@ -9,7 +9,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
-    "check": "node --check src/server.js && node --check src/parallel-execution.js && node --check src/process-lock.js && node --check src/operation-guard.js && node --check src/operation-recovery.js && node --check src/operation-watchdog.js && node --check src/validation-recovery.js && node --check src/feature-resume.js && node --check src/state-store.js && node --check src/automation.js && node --check src/analysis.js && node --check src/fix-pipeline.js && node --check src/features.js && node --check src/feature-repair-diagnostics.js && node --check src/github-actions.js && node --check public/app.js",
+    "check": "node --check src/server.js && node --check src/local-request.js && node --check src/parallel-execution.js && node --check src/process-lock.js && node --check src/operation-guard.js && node --check src/operation-recovery.js && node --check src/operation-watchdog.js && node --check src/validation-recovery.js && node --check src/feature-resume.js && node --check src/state-store.js && node --check src/automation.js && node --check src/analysis.js && node --check src/fix-pipeline.js && node --check src/features.js && node --check src/feature-repair-diagnostics.js && node --check src/github-actions.js && node --check public/app.js",
     "test": "node --test src/*.test.js"
   },
   "dependencies": {
