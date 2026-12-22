@@ -377,6 +377,15 @@ test("Playwright scenario 1: dashboard boots in Chromium with safe disabled Mult
   assert.equal(await page.locator("#pauseParallelBtn").isVisible(), false);
   assert.equal(await page.locator("#resumePausedParallelBtn").isVisible(), false);
   assert.match(await page.locator("#parallelSelectionFeedback").innerText(), /at least 2 distinct conversations/i);
+
+  await page.setViewportSize({ width: 375, height: 900 });
+  const mobileLayout = await page.locator("#parallelExecutionPanel").evaluate(panel => ({
+    right: panel.getBoundingClientRect().right,
+    width: window.innerWidth,
+    actionsDisplay: getComputedStyle(panel.querySelector(".parallel-actions")).display
+  }));
+  assert.ok(mobileLayout.right <= mobileLayout.width + 1, "Multi-Chat panel must fit inside a mobile viewport.");
+  assert.equal(mobileLayout.actionsDisplay, "grid", "Multi-Chat actions must use the mobile grid layout.");
 });
 
 test("Playwright scenario 2: detects only ChatGPT URLs and preserves selected conversations when tab indexes change", async () => {
@@ -443,7 +452,7 @@ test("Playwright scenario 5: successful Multi-Chat start sends exact tabs and re
   assert.equal(await page.locator("#parallelRunSummary [role='progressbar']").count(), 3);
   assert.equal(await page.locator("#pauseParallelBtn").isVisible(), true);
   assert.equal(await page.locator("#stopParallelBtn").isVisible(), true);
-  assert.match(await page.locator("#parallelActionFeedback").innerText(), /Parallel execution running/i);
+  assert.match(await page.locator("#parallelActionFeedback").innerText(), /Parallel execution started successfully/i);
 });
 
 test("Playwright scenario 6: a rejected parallel preflight displays the error and releases the action lock", async () => {
