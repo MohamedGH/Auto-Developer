@@ -276,11 +276,17 @@ async function getLiveTabs(api, endpoint) {
   return result.tabs;
 }
 
-function findTabForPage(tabs, page) {
-  const expected = normalizeConversationUrl(page.url());
-  const matches = tabs.filter(tab => normalizeConversationUrl(tab.url) === expected);
-  if (!expected || matches.length !== 1) {
-    throw new Error("Impossible d'identifier exactement l'onglet Chromium pour " + page.url() + " (correspondances : " + matches.length + ").");
+function findTabForPage(tabs, page, browser) {
+  const context = page.context();
+  const contextIndex = browser.contexts().indexOf(context);
+  const pageIndex = context.pages().indexOf(page);
+  const matches = tabs.filter(tab =>
+    Number(tab.contextIndex) === contextIndex && Number(tab.pageIndex) === pageIndex
+  );
+  if (contextIndex < 0 || pageIndex < 0 || matches.length !== 1) {
+    throw new Error("Impossible d'identifier exactement l'onglet Chromium " +
+      contextIndex + ":" + pageIndex + " pour " + page.url() +
+      " (correspondances : " + matches.length + ").");
   }
   return matches[0];
 }
@@ -307,9 +313,9 @@ async function waitForSingleQueue(api, label) {
   }));
 }
 
-async function runBootstrapPrompt(api, endpoint, page, label, marker) {
+async function runBootstrapPrompt(api, endpoint, page, browser, label, marker) {
   const tabs = await getLiveTabs(api, endpoint);
-  const selected = findTabForPage(tabs, page);
+  const selected = findTabForPage(tabs, page, browser);
   await api.request("/api/browser/attach", {
     endpoint,
     contextIndex: selected.contextIndex,
@@ -408,11 +414,11 @@ async function main() {
 
     console.log("\nÉtape 1/3 : vérification réelle de l'ouverture de ChatGPT et de la création de conversations.");
     const tabsAfterNavigation = await getLiveTabs(api, browserProcess.endpoint);
-    const firstTabAfterNavigation = findTabForPage(tabsAfterNavigation, firstPage);
-    const secondTabAfterNavigation = findTabForPage(tabsAfterNavigation, secondPage);
-    if (firstTabAfterNavigation.url === secondTabAfterNavigation.url &&
-        normalizeConversationUrl(firstTabAfterNavigation.url) !== normalizeConversationUrl(secondTabAfterNavigation.url)) {
-      throw new Error("Les onglets ChatGPT détectés ne correspondent pas aux pages réellement ouvertes.");
+    const firstTabAfterNavigation = findTabForPage(tabsAfterNavigation, firstPage, cdpBrowser);
+    const secondTabAfterNavigation = findTabForPage(tabsAfterNavigation, secondPage, cdpBrowser);
+    if (firstTabAfterNavigation.contextIndex === secondTabAfterNavigation.contextIndex &&
+        firstTabAfterNavigation.pageIndex === secondTabAfterNavigation.pageIndex) {
+      throw new Error("Les deux fenêtres Playwright pointent vers le même onglet Chromium.");
     }
     console.log("PASS : le vrai serveur Auto Developer détecte les deux pages ChatGPT ouvertes.");
     console.log("Page A : " + firstPreparation.snapshot.url);
@@ -430,9 +436,9 @@ async function main() {
     }
 
     console.log("\nÉtape 2/3 : vérification réelle de l'envoi et de la lecture dans les deux conversations.");
-    const firstUrl = await runBootstrapPrompt(api, browserProcess.endpoint, firstPage, "Initialisation conversation A", "AUTO_DEV_PROFILE_BOOTSTRAP_A");
+    const firstUrl = await runBootstrapPrompt(api, browserProcess.endpoint, firstPage, cdpBrowser, "Initialisation conversation A", "AUTO_DEV_PROFILE_BOOTSTRAP_A");
     console.log("Conversation A créée : " + firstUrl);
-    const secondUrl = await runBootstrapPrompt(api, browserProcess.endpoint, secondPage, "Initialisation conversation B", "AUTO_DEV_PROFILE_BOOTSTRAP_B");
+    const secondUrl = await runBootstrapPrompt(api, browserProcess.endpoint, secondPage, cdpBrowser, "Initialisation conversation B", "AUTO_DEV_PROFILE_BOOTSTRAP_B");
     console.log("Conversation B créée : " + secondUrl);
     if (!firstUrl || !secondUrl || firstUrl === secondUrl) {
       throw new Error("Les deux onglets ne correspondent pas à deux conversations ChatGPT distinctes.");
@@ -440,8 +446,8 @@ async function main() {
 
     console.log("\nÉtape 3/3 : lancement des prompts simultanés via /api/parallel/start.");
     const tabs = await getLiveTabs(api, browserProcess.endpoint);
-    const firstTab = findTabForPage(tabs, firstPage);
-    const secondTab = findTabForPage(tabs, secondPage);
+    const firstTab = findTabForPage(tabs, firstPage, cdpBrowser);
+    const secondTab = findTabForPage(tabs, secondPage, cdpBrowser);
     await api.request("/api/browser/attach", {
       endpoint: browserProcess.endpoint,
       contextIndex: firstTab.contextIndex,
