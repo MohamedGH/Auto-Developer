@@ -7,6 +7,14 @@ const root = path.join(__dirname, "..");
 const html = fs.readFileSync(path.join(root, "public", "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");
 
+test("API authentication runs before JSON parsing to reject unauthenticated large bodies", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const authRouteIndex = server.indexOf('app.use("/api", (req, res, next) => {\n  if (req.method === "GET" && req.path === "/state")');
+  const parserIndex = server.indexOf('app.use("/api", express.json({ limit: MAX_JSON_BODY_BYTES }))');
+  assert.ok(authRouteIndex >= 0);
+  assert.ok(parserIndex > authRouteIndex);
+});
+
 test("JSON request limit can carry the largest supported prompt queue", () => {
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
   assert.ok(server.includes("const MAX_JSON_BODY_BYTES = 32 * 1024 * 1024"));
