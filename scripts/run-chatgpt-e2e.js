@@ -436,10 +436,11 @@ async function main() {
         !firstPreparation.ready ? { page: "A", ...firstPreparation.snapshot } : null,
         !secondPreparation.ready ? { page: "B", ...secondPreparation.snapshot } : null
       ].filter(Boolean);
-      console.log("\nNAVIGATION VALIDÉE ; ENVOI/RÉCEPTION NON EXÉCUTÉS : l'interface actuellement servie n'expose pas de champ de message utilisable.");
-      console.log("Pages observées : " + JSON.stringify(unavailable));
-      console.log("Le test n'a pas supposé de session : il a ouvert ChatGPT, vérifié la page d'arrivée, tenté l'ouverture d'une nouvelle conversation et inspecté le vrai DOM.");
-      return;
+      throw new Error(
+        "ChatGPT a bien été ouvert et la page d'arrivée a été inspectée, mais au moins une des deux pages ne présente pas de champ de message utilisable. " +
+        "Aucune session n'a été exigée au démarrage ; le test d'envoi s'arrête parce que le contrôle d'envoi n'est pas présent. Pages observées : " +
+        JSON.stringify(unavailable)
+      );
     }
 
     console.log("\nÉtape 2/3 : vérification réelle de l'envoi et de la lecture dans les deux conversations.");
