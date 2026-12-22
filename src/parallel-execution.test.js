@@ -1,7 +1,12 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { MAX_PARALLEL_WORKERS, normalizeChatConversationUrl, assertParallelTabUnchanged, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
+const {
+  MAX_PARALLEL_WORKERS, normalizeChatConversationUrl, assertParallelTabUnchanged,
+  normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress,
+  getParallelRunIntegrity, transitionParallelRun, markParallelRunForRetry,
+  refreshParallelWorkerConversationUrl, recoverParallelRun
+} = require("./parallel-execution");
 
 function tabs(count = 2) {
   return Array.from({ length: count }, (_value, index) => ({
@@ -178,4 +183,70 @@ test("worker URL refresh refuses to persist an insecure or spoofed ChatGPT origi
     assert.equal(refreshParallelWorkerConversationUrl(record, url), false);
     assert.equal(record.tab.url, "https://chatgpt.com/c/123");
   }
+});
+
+
+test("rejects null, empty, boolean and unsafe tab indexes instead of coercing them to zero", () => {
+  for (const [contextIndex, pageIndex] of [[null, 0], ["", 0], [false, 0], [Number.MAX_SAFE_INTEGER + 1, 0], [0, " "]]) {
+    const selected = tabs(2);
+    selected[0].contextIndex = contextIndex;
+    selected[0].pageIndex = pageIndex;
+    assert.throws(() => normalizeParallelTabs(selected), /identifiant d'onglet valide/i);
+  }
+  const numericStrings = tabs(2).map(tab => ({ ...tab, contextIndex: "0", pageIndex: String(tab.pageIndex) }));
+  assert.equal(normalizeParallelTabs(numericStrings).length, 2);
+});
+
+test("parallel-run integrity detects missing queue references and duplicate assignments", () => {
+  const run = { workers: [
+    { id: "worker-1", itemIds: ["a", "missing"] },
+    { id: "worker-2", itemIds: ["a"] }
+  ] };
+  const integrity = getParallelRunIntegrity(run, [{ id: "a", status: "pending" }]);
+  assert.equal(integrity.valid, false);
+  assert.deepEqual(integrity.missingQueueIds, ["missing"]);
+  assert.deepEqual(integrity.duplicateAssignedIds, ["a"]);
+});
+
+test("parallel-run integrity detects duplicate queue IDs and invalid worker records", () => {
+  const integrity = getParallelRunIntegrity(
+    { workers: [{ id: "worker-1", itemIds: ["a"] }, { id: "worker-1", itemIds: "a" }, null] },
+    [{ id: "a" }, { id: "a" }, null]
+  );
+  assert.equal(integrity.valid, false);
+  assert.deepEqual(integrity.duplicateQueueIds, ["a"]);
+  assert.deepEqual(integrity.duplicateWorkerIds, ["worker-1"]);
+  assert.ok(integrity.invalidQueueEntries.length > 0);
+  assert.ok(integrity.invalidWorkers.length > 0);
+});
+
+test("parallel run transitions allow pause, resume, stop, completion and reject illegal transitions", () => {
+  const run = createParallelRun({ queue: queue(3), tabs: tabs(2), runId: "transitions" });
+  transitionParallelRun(run, "running", "2026-12-22T09:00:00.000Z");
+  transitionParallelRun(run, "paused", "2026-12-22T09:01:00.000Z");
+  assert.equal(run.status, "paused");
+  transitionParallelRun(run, "running", "2026-12-22T09:02:00.000Z");
+  transitionParallelRun(run, "stopping", "2026-12-22T09:03:00.000Z");
+  transitionParallelRun(run, "stopped", "2026-12-22T09:04:00.000Z");
+  assert.equal(run.finishedAt, "2026-12-22T09:04:00.000Z");
+  assert.throws(() => transitionParallelRun(run, "paused"), /Transition parallèle interdite/i);
+});
+
+test("retrying a failed parallel prompt marks only its worker resumable and refreshes run totals", () => {
+  const items = queue(4);
+  const run = createParallelRun({ queue: items, tabs: tabs(2), runId: "retry-run" });
+  transitionParallelRun(run, "running");
+  const failedItem = items.find(item => item.id === run.workers[1].itemIds[0]);
+  failedItem.status = "error";
+  run.workers[1].status = "error";
+  transitionParallelRun(run, "error");
+  failedItem.status = "pending";
+  failedItem.error = null;
+  const changed = markParallelRunForRetry(run, failedItem.id, items, "2026-12-22T09:05:00.000Z");
+  assert.equal(changed, true);
+  assert.equal(run.status, "interrupted");
+  assert.equal(run.workers[1].status, "interrupted");
+  assert.equal(run.failed, 0);
+  assert.equal(run.workers[0].status, "starting");
+  assert.equal(markParallelRunForRetry(run, "unknown", items), false);
 });

@@ -62,3 +62,32 @@ test("multi-chat feedback has distinct informational, success and error states",
   assert.match(css, /\.parallel-feedback\.success/);
   assert.match(css, /\.parallel-feedback\.error/);
 });
+
+
+test("Multi-Chat exposes direct pause, resume and stop controls inside its own panel", () => {
+  for (const id of ["pauseParallelBtn", "resumePausedParallelBtn", "stopParallelBtn"]) {
+    assert.ok(html.includes('id="' + id + '"'), "Missing inline parallel control " + id);
+    assert.ok(app.includes('$("' + id + '").addEventListener'), "Missing handler for " + id);
+  }
+  assert.ok(app.includes('runParallelControl("/api/pause")'));
+  assert.ok(app.includes('runParallelControl("/api/resume")'));
+  assert.ok(app.includes('runParallelControl("/api/stop"'));
+});
+
+test("parallel UI prevents duplicate actions while an API request is pending", () => {
+  assert.ok(app.includes("let parallelActionBusy = false"));
+  assert.ok(app.includes("if (parallelActionBusy) return"));
+  assert.ok(app.includes("A Multi-Chat action is already being processed"));
+});
+
+test("inconsistent historical assignments are visible and cannot be resumed silently", () => {
+  assert.ok(app.includes("getParallelRunIntegrity(run, queue)"));
+  assert.ok(app.includes("Load a new queue to clear missing or duplicated task assignments"));
+  assert.ok(app.includes("The saved parallel run has missing or duplicate assignments"));
+});
+
+test("parallel controls only appear for valid running or paused run states", () => {
+  assert.ok(app.includes('pauseButton.hidden = run.status !== "running"'));
+  assert.ok(app.includes('resumePausedButton.hidden = run.status !== "paused"'));
+  assert.ok(app.includes('stopButton.hidden = !["running", "paused"].includes(run.status)'));
+});

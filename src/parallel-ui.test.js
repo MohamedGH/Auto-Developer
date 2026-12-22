@@ -5,7 +5,9 @@ const assert = require("node:assert/strict");
 const {
   summarizeParallelQueue,
   getAssignmentCounts,
-  hasIncompleteParallelRun
+  hasIncompleteParallelRun,
+  getParallelRunIntegrity,
+  selectParallelTabKeys
 } = require("../public/parallel-ui");
 
 function prompts(count) {
@@ -79,9 +81,26 @@ test("unfinished-run detection considers only IDs assigned to the saved parallel
   ]), false);
 });
 
-test("missing assigned queue records do not become false resumable work", () => {
-  assert.equal(hasIncompleteParallelRun({ workers: [{ itemIds: ["missing"] }] }, []), false);
+test("missing assigned queue records fail closed and remain visible as an inconsistent run", () => {
+  const run = { workers: [{ id: "worker-1", itemIds: ["missing"] }] };
+  assert.equal(hasIncompleteParallelRun(run, []), true);
+  assert.equal(getParallelRunIntegrity(run, []).valid, false);
   assert.equal(hasIncompleteParallelRun(null, []), false);
+});
+
+test("conversation selection survives refreshed tab indexes and ignores duplicate URLs", () => {
+  const refreshed = [
+    { contextIndex: 1, pageIndex: 8, url: "https://chatgpt.com/c/b" },
+    { contextIndex: 0, pageIndex: 9, url: "https://chatgpt.com/c/a?model=auto" },
+    { contextIndex: 1, pageIndex: 10, url: "https://chatgpt.com/c/a#latest" },
+    { contextIndex: 2, pageIndex: 11, url: "https://chatgpt.com/c/c" }
+  ];
+  assert.deepEqual(
+    Array.from(selectParallelTabKeys(refreshed, ["https://chatgpt.com/c/a", "https://chatgpt.com/c/b"], true)),
+    ["1:8", "0:9"]
+  );
+  assert.deepEqual(Array.from(selectParallelTabKeys(refreshed, [], false)), ["1:8", "0:9"]);
+  assert.deepEqual(Array.from(selectParallelTabKeys(refreshed, [], true)), []);
 });
 
 test("dashboard exposes explicit multi-chat selection controls and readable assignment preview", () => {
@@ -99,4 +118,21 @@ test("parallel UI restores selected conversation URLs after tab indexes are refr
   assert.ok(app.includes("const previousSelectedUrls = new Set"));
   assert.ok(app.includes("preservePreviousSelection"));
   assert.ok(app.includes("previousSelectedUrls.has(normalizedUrl)"));
+});
+
+
+test("invalid non-object queue entries block parallel start instead of being silently ignored", () => {
+  const result = summarizeParallelQueue([null, ...prompts(2)]);
+  assert.equal(result.invalidItems, 1);
+  assert.equal(result.eligiblePending, 2);
+});
+
+test("parallel run integrity reports queue corruption and duplicate assignment consistently in the browser", () => {
+  const result = getParallelRunIntegrity(
+    { workers: [{ id: "w1", itemIds: ["a", "missing"] }, { id: "w2", itemIds: ["a"] }] },
+    [{ id: "a", status: "pending" }]
+  );
+  assert.equal(result.valid, false);
+  assert.deepEqual(result.missingQueueIds, ["missing"]);
+  assert.deepEqual(result.duplicateAssignedIds, ["a"]);
 });
