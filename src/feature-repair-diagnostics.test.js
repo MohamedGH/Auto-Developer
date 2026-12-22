@@ -113,3 +113,22 @@ test("detects approved validation IDs that are no longer available", () => {
   }));
   assert.ok(blockers.some(item => item.code === "APPROVED_CHECKS_NOT_AVAILABLE"));
 });
+
+
+test("malformed persisted validation arrays produce blockers instead of crashing preflight", () => {
+  const blockers = collectFeatureRepairBlockers(validInput({
+    pipeline: {
+      status: "checks_failed",
+      testsPassed: false,
+      checkResults: { invalid: true },
+      approvedCheckIds: ["npm:test"],
+      availableChecks: { invalid: true },
+      changedFiles: ["src/app.js"],
+      fileHashes: []
+    }
+  }));
+  const codes = blockers.map(item => item.code);
+  assert.ok(codes.includes("FAILED_CHECK_OUTPUT_MISSING"));
+  assert.ok(codes.includes("APPROVED_CHECKS_NOT_AVAILABLE"));
+  assert.ok(codes.includes("PATCH_BASELINE_MISSING"));
+});

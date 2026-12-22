@@ -157,3 +157,25 @@ test("does not recover completed, failed or idle parallel runs", () => {
   assert.equal(recoverParallelRun({ status: "error", workers: [] }, queueItems), null);
   assert.equal(recoverParallelRun({ status: "idle", workers: [] }, queueItems), null);
 });
+
+
+test("parallel tabs reject HTTP, credentialed and non-standard-port ChatGPT URLs", () => {
+  for (const url of [
+    "http://chatgpt.com/c/1",
+    "https://user@chatgpt.com/c/1",
+    "https://user:pass@chatgpt.com/c/1",
+    "https://chatgpt.com:8443/c/1"
+  ]) {
+    const selection = tabs(2);
+    selection[0].url = url;
+    assert.throws(() => normalizeParallelTabs(selection), /HTTPS valide/i, url);
+  }
+});
+
+test("worker URL refresh refuses to persist an insecure or spoofed ChatGPT origin", () => {
+  const record = { tab: { url: "https://chatgpt.com/c/123" } };
+  for (const url of ["http://chatgpt.com/c/1", "https://chatgpt.com.evil.test/c/1", "https://chatgpt.com:444/c/1"]) {
+    assert.equal(refreshParallelWorkerConversationUrl(record, url), false);
+    assert.equal(record.tab.url, "https://chatgpt.com/c/123");
+  }
+});

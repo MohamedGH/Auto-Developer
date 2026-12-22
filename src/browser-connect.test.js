@@ -196,3 +196,33 @@ test("beginRun clears a previous stop request before a new operation", async () 
   assert.equal(runner.pauseRequested, false);
   await runner.checkpoint();
 });
+
+
+test("refuses a foreign or insecure page before probing or using its composer", async () => {
+  for (const url of [
+    "https://example.com/",
+    "http://chatgpt.com/c/123",
+    "https://user@chatgpt.com/c/123",
+    "https://chatgpt.com:8443/c/123"
+  ]) {
+    const { runner } = createRunner({ contexts: () => [], close: async () => {}, on() {} });
+    runner.page = { url: () => url, isClosed: () => false };
+    let composerProbed = false;
+    runner.checkpoint = async () => {};
+    runner.findComposer = async () => { composerProbed = true; return { fill: async () => {} }; };
+    await assert.rejects(() => runner.waitForComposerInternal(10), /secure ChatGPT conversation/i, url);
+    assert.equal(composerProbed, false, url);
+  }
+});
+
+test("rechecks the live ChatGPT origin while waiting for its composer", async () => {
+  const { runner } = createRunner({ contexts: () => [], close: async () => {}, on() {} });
+  let currentUrl = "https://chatgpt.com/c/123";
+  runner.page = { url: () => currentUrl, isClosed: () => false };
+  runner.checkpoint = async () => {};
+  runner.findComposer = async () => {
+    currentUrl = "https://example.com/";
+    return null;
+  };
+  await assert.rejects(() => runner.waitForComposerInternal(100), /left the secure ChatGPT origin/i);
+});

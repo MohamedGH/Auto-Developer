@@ -17,6 +17,7 @@ const { diagnoseStalledOperation, getRecoveryBackoff } = require("./operation-wa
 const { createValidationRecoveryState, getValidationRecoveryDelay, canRetryValidationRecovery, isSafelyResumableValidation } = require("./validation-recovery");
 const { assertParallelTabUnchanged, normalizeParallelTabs, createParallelRun, getParallelRunItems, getParallelRunProgress, refreshParallelWorkerConversationUrl, recoverParallelRun } = require("./parallel-execution");
 const { isTrustedLocalRequest } = require("./local-request");
+const { normalizeChatConversationUrl } = require("./chatgpt-url");
 
 const app = express();
 const PORT = Number(process.env.PORT || 3210);
@@ -2283,16 +2284,6 @@ app.post("/api/browser/close", async (_req, res) => {
   }
 });
 
-
-function normalizeChatConversationUrl(value) {
-  try {
-    const parsed = new URL(String(value || ""));
-    if (!["chatgpt.com", "chat.openai.com"].includes(parsed.hostname.toLowerCase())) return "";
-    parsed.search = "";
-    parsed.hash = "";
-    return parsed.origin + (parsed.pathname.replace(/\/$/, "") || "/");
-  } catch { return ""; }
-}
 
 function findConnectedChatPage(browser, expectedUrl) {
   const normalizedExpected = normalizeChatConversationUrl(expectedUrl);

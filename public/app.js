@@ -335,13 +335,22 @@ function updateSelectedFindingCount() {
   $("buildFixQueueBtn").textContent = count ? "Build correction queue (" + count + ")" : "Build correction queue";
 }
 
-function isChatGptTab(tab) {
+function normalizeChatTabUrl(value) {
   try {
-    const url = new URL(tab.url || "");
-    return url.hostname === "chatgpt.com" || url.hostname.endsWith(".chatgpt.com");
+    const url = new URL(String(value || ""));
+    if (url.protocol !== "https:" ||
+        !["chatgpt.com", "chat.openai.com"].includes(url.hostname.toLowerCase()) ||
+        url.username || url.password || (url.port && url.port !== "443")) return "";
+    url.search = "";
+    url.hash = "";
+    return url.origin + (url.pathname.replace(/\/$/, "") || "/");
   } catch {
-    return false;
+    return "";
   }
+}
+
+function isChatGptTab(tab) {
+  return Boolean(normalizeChatTabUrl(tab && tab.url));
 }
 
 function rememberedTabIndex(tabs) {
@@ -382,12 +391,15 @@ function populateChatGptTabs(tabs, options = {}) {
     updateParallelSelectionFeedback();
     return 0;
   }
-  chatTabs.forEach((tab, index) => {
+  const defaultParallelUrls = new Set();
+  chatTabs.forEach(tab => {
     const label = (tab.title || "ChatGPT") + " — " + (tab.url || "");
     const value = tab.contextIndex + ":" + tab.pageIndex;
     select.add(new Option(label, value));
     const parallelOption = new Option(label, value);
-    parallelOption.selected = index < 8;
+    const normalizedUrl = normalizeChatTabUrl(tab.url);
+    parallelOption.selected = Boolean(normalizedUrl && !defaultParallelUrls.has(normalizedUrl) && defaultParallelUrls.size < 8);
+    if (parallelOption.selected) defaultParallelUrls.add(normalizedUrl);
     parallelSelect.add(parallelOption);
   });
   parallelSelect.disabled = chatTabs.length < 2;
@@ -411,6 +423,12 @@ function updateParallelSelectionFeedback() {
   const startButton = $("startParallelBtn");
   if (!select || !feedback || !startButton) return;
   const selected = Array.from(select.selectedOptions).filter(option => option.value);
+  const tabByKey = new Map(detectedChatTabs.map(tab => [tab.contextIndex + ":" + tab.pageIndex, tab]));
+  const selectedUrls = selected.map(option => {
+    const tab = tabByKey.get(option.value);
+    return tab ? normalizeChatTabUrl(tab.url) : "";
+  });
+  const hasDuplicateConversations = selectedUrls.some(url => !url) || new Set(selectedUrls).size !== selectedUrls.length;
   const queue = lastState && Array.isArray(lastState.queue) ? lastState.queue : [];
   const pending = queue.filter(item => item.status === "pending").length;
   const failed = queue.filter(item => ["error", "needs_review"].includes(item.status)).length;
@@ -423,6 +441,7 @@ function updateParallelSelectionFeedback() {
   if (selected.length < 2) { message += " Select at least 2 distinct conversations."; ready = false; }
   else if (selected.length > 8) { message += " Maximum: 8 conversations."; ready = false; }
   else if (selected.length > pending) { message += " Add at least one pending prompt per conversation."; ready = false; }
+  if (hasDuplicateConversations) { message += " Remove duplicate tabs pointing to the same ChatGPT conversation."; ready = false; }
   if (!connected) { message += " Connect the browser first."; ready = false; }
   if (pending < 2) { message += " Load at least 2 pending prompts."; ready = false; }
   if (failed) { message += " Resolve or reset " + failed + " failed task(s) first."; ready = false; }

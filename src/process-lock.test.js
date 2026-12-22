@@ -75,3 +75,23 @@ test("checks live process IDs without treating permission errors as stale", () =
   assert.equal(processIsAlive(41001, { kill() { const error = new Error("gone"); error.code = "ESRCH"; throw error; } }), false);
   assert.equal(processIsAlive(41001, { kill() { const error = new Error("denied"); error.code = "EPERM"; throw error; } }), true);
 });
+
+
+test("does not mistake a lock owned by another hostname for a stale local process", () => {
+  const { directory, file } = temporaryLockPath();
+  const remoteOwner = { version: 1, pid: 41001, hostname: "remote-machine", token: "remote-token" };
+  try {
+    fs.writeFileSync(file, JSON.stringify(remoteOwner), "utf8");
+    let livenessChecked = false;
+    assert.throws(
+      () => acquireProcessLock(file, {
+        pid: 41002,
+        hostname: "local-machine",
+        isProcessAlive() { livenessChecked = true; return false; }
+      }),
+      error => error.code === "APP_LOCK_REMOTE_OWNER" && error.owner.hostname === "remote-machine"
+    );
+    assert.equal(livenessChecked, false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), remoteOwner);
+  } finally { fs.rmSync(directory, { recursive: true, force: true }); }
+});

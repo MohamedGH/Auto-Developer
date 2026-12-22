@@ -6,6 +6,7 @@ const { extractUnifiedPatch } = require("./fix-pipeline");
 const { extractGithubPushReceipt } = require("./features");
 const { getFeatureResumeAction, isFeatureCiCheckpointPhase } = require("./feature-resume");
 const { shouldAcceptStableResponse, createCompletionMarker, buildPromptWithCompletionMarker, findCompletionInCandidates } = require("./response-completion");
+const { normalizeChatConversationUrl } = require("./chatgpt-url");
 
 function normalizeCdpEndpoint(value) {
   const input = String(value || "").trim();
@@ -355,9 +356,17 @@ class AutomationRunner {
   }
 
   async waitForComposerInternal(timeoutMs) {
+    const currentUrl = this.page && !this.page.isClosed() ? this.page.url() : "";
+    if (!normalizeChatConversationUrl(currentUrl)) {
+      throw new Error("The selected tab is not a secure ChatGPT conversation. Use HTTPS on chatgpt.com or chat.openai.com, then retry. Current page: " + (currentUrl || "unknown") + ".");
+    }
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       await this.checkpoint();
+      const liveUrl = this.page && !this.page.isClosed() ? this.page.url() : "";
+      if (!normalizeChatConversationUrl(liveUrl)) {
+        throw new Error("The selected tab left the secure ChatGPT origin while waiting for its composer. Reconnect a valid ChatGPT conversation before sending prompts.");
+      }
       const composer = await this.findComposer();
       if (composer) return composer;
       await sleep(750);
@@ -365,8 +374,8 @@ class AutomationRunner {
     const probe = this.lastComposerProbe || {};
     const pageInfo = probe.pageInfo || {};
     const pageUrl = String(pageInfo.url || (this.page && !this.page.isClosed() ? this.page.url() : ""));
-    if (!/^https?:\/\/(chatgpt\.com|chat\.openai\.com)(\/|$)/i.test(pageUrl)) {
-      throw new Error("The selected tab is not a ChatGPT conversation. Select an open chatgpt.com tab, then retry. Current page: " + (pageUrl || "unknown") + ".");
+    if (!normalizeChatConversationUrl(pageUrl)) {
+      throw new Error("The selected tab is not a secure ChatGPT conversation. Select an HTTPS chatgpt.com tab, then retry. Current page: " + (pageUrl || "unknown") + ".");
     }
     if (pageInfo.hasLoginForm) {
       throw new Error("ChatGPT is showing a sign-in form. Sign in in the selected browser tab, wait for the conversation to load, then retry.");
@@ -530,6 +539,9 @@ class AutomationRunner {
 
   async sendPromptInternal(prompt, onAccepted = null, completionMarker = createCompletionMarker()) {
     await this.checkpoint();
+    if (!normalizeChatConversationUrl(this.page && !this.page.isClosed() ? this.page.url() : "")) {
+      throw new Error("Prompt submission blocked: the selected page is no longer a secure ChatGPT conversation.");
+    }
     const input = await this.traceOperation("composer", "locate_composer_before_send", "Localisation du champ avant envoi", () => this.findComposer(), { purpose: "send_prompt" });
     if (!input) throw new Error("The ChatGPT composer is no longer available.");
 
@@ -561,6 +573,9 @@ class AutomationRunner {
       phase: "sampled", status: sendButton ? "found" : "fallback", durationMs: 0,
       details: { attempts: sendProbe, selected: sendButton ? sendProbe.find(item => item.enabled).selector : "Enter" }
     });
+    if (!normalizeChatConversationUrl(this.page && !this.page.isClosed() ? this.page.url() : "")) {
+      throw new Error("Prompt submission blocked because the browser left the secure ChatGPT conversation before sending.");
+    }
     if (sendButton) {
       await this.traceOperation("submission", "click_send_button", "Activation du bouton Envoyer", async () => {
         await sendButton.click();

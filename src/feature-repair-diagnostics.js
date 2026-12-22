@@ -39,7 +39,8 @@ function collectFeatureRepairBlockers(input = {}) {
         "Lancez les vérifications du projet. La réparation sera proposée uniquement si au moins une vérification échoue."
       ));
     }
-    const failedChecks = (pipeline.checkResults || []).filter(check => check && check.status !== "passed");
+    const checkResults = Array.isArray(pipeline.checkResults) ? pipeline.checkResults : [];
+    const failedChecks = checkResults.filter(check => check && typeof check === "object" && check.status !== "passed");
     if (!failedChecks.length) {
       blockers.push(diagnostic(
         "FAILED_CHECK_OUTPUT_MISSING",
@@ -56,7 +57,8 @@ function collectFeatureRepairBlockers(input = {}) {
         "Relancez les vérifications Feature Development et confirmez leur exécution."
       ));
     } else {
-      const availableIds = new Set((pipeline.availableChecks || []).map(command => command.id));
+      const availableChecks = Array.isArray(pipeline.availableChecks) ? pipeline.availableChecks : [];
+      const availableIds = new Set(availableChecks.filter(command => command && typeof command === "object").map(command => command.id));
       if (!pipeline.approvedCheckIds.some(id => availableIds.has(id))) {
         blockers.push(diagnostic(
           "APPROVED_CHECKS_NOT_AVAILABLE",
@@ -67,7 +69,7 @@ function collectFeatureRepairBlockers(input = {}) {
       }
     }
     const changedFiles = Array.isArray(pipeline.changedFiles) ? pipeline.changedFiles : [];
-    const fileHashes = pipeline.fileHashes && typeof pipeline.fileHashes === "object" ? pipeline.fileHashes : null;
+    const fileHashes = pipeline.fileHashes && typeof pipeline.fileHashes === "object" && !Array.isArray(pipeline.fileHashes) ? pipeline.fileHashes : null;
     if (!changedFiles.length || !fileHashes || changedFiles.some(file => !fileHashes[file])) {
       blockers.push(diagnostic(
         "PATCH_BASELINE_MISSING",

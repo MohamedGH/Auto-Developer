@@ -1,21 +1,10 @@
 "use strict";
 
 const crypto = require("crypto");
+const { normalizeChatConversationUrl } = require("./chatgpt-url");
 const MAX_PARALLEL_WORKERS = 8;
 const ACTIVE_RUN_STATUSES = new Set(["starting", "running", "paused", "stopping"]);
 const ACTIVE_WORKER_STATUSES = new Set(["starting", "running", "paused", "stopping"]);
-
-function normalizeChatConversationUrl(value) {
-  try {
-    const parsed = new URL(String(value || ""));
-    if (!["chatgpt.com", "chat.openai.com"].includes(parsed.hostname.toLowerCase())) return "";
-    parsed.search = "";
-    parsed.hash = "";
-    return parsed.origin + (parsed.pathname.replace(/\/$/, "") || "/");
-  } catch {
-    return "";
-  }
-}
 
 function assertParallelTabUnchanged(expectedUrl, actualUrl) {
   const expected = normalizeChatConversationUrl(expectedUrl);
@@ -43,14 +32,10 @@ function normalizeParallelTabs(tabs) {
     const key = contextIndex + ":" + pageIndex;
     if (seenIndexes.has(key)) throw new Error("Une même conversation a été sélectionnée plusieurs fois.");
     seenIndexes.add(key);
-    let parsed;
-    try { parsed = new URL(String(tab.url || "")); } catch { throw new Error("L'URL de la conversation " + (index + 1) + " est invalide."); }
-    if (!["chatgpt.com", "chat.openai.com"].includes(parsed.hostname.toLowerCase())) {
-      throw new Error("L'onglet sélectionné n'est pas une conversation ChatGPT : " + parsed.hostname + ".");
+    const normalizedUrl = normalizeChatConversationUrl(tab.url);
+    if (!normalizedUrl) {
+      throw new Error("L'URL de la conversation " + (index + 1) + " doit être une adresse HTTPS valide de chatgpt.com ou chat.openai.com, sans identifiants ni port personnalisé.");
     }
-    parsed.search = "";
-    parsed.hash = "";
-    const normalizedUrl = parsed.origin + (parsed.pathname.replace(/\/$/, "") || "/");
     if (seenUrls.has(normalizedUrl)) throw new Error("La même conversation ChatGPT est ouverte dans plusieurs onglets sélectionnés. Choisissez des conversations distinctes.");
     seenUrls.add(normalizedUrl);
     return { contextIndex, pageIndex, title: String(tab.title || "ChatGPT").slice(0, 180), url: String(tab.url), normalizedUrl };
@@ -109,18 +94,11 @@ function getParallelRunItems(run, queue) {
 
 function refreshParallelWorkerConversationUrl(record, value) {
   if (!record || typeof record !== "object" || !record.tab || typeof record.tab !== "object") return false;
-  try {
-    const parsed = new URL(String(value || ""));
-    if (!["chatgpt.com", "chat.openai.com"].includes(parsed.hostname.toLowerCase())) return false;
-    parsed.search = "";
-    parsed.hash = "";
-    const normalizedUrl = parsed.origin + (parsed.pathname.replace(/\/$/, "") || "/");
-    record.tab.url = normalizedUrl;
-    record.tab.normalizedUrl = normalizedUrl;
-    return true;
-  } catch {
-    return false;
-  }
+  const normalizedUrl = normalizeChatConversationUrl(value);
+  if (!normalizedUrl) return false;
+  record.tab.url = normalizedUrl;
+  record.tab.normalizedUrl = normalizedUrl;
+  return true;
 }
 
 function getParallelRunProgress(run, queue) {

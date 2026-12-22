@@ -107,6 +107,13 @@ function acquireProcessLock(filePath, options = {}) {
 
     const existing = readLock(absolutePath);
     if (!existing) continue;
+    if (existing.hostname && String(existing.hostname).toLowerCase() !== String(hostname).toLowerCase()) {
+      throw lockError(
+        "APP_LOCK_REMOTE_OWNER",
+        "Le verrou Auto Developer appartient à une autre machine (" + existing.hostname + "). Ne le supprimez pas automatiquement : vérifiez cette instance sur la machine propriétaire.",
+        existing
+      );
+    }
     if (isAlive(existing.pid)) {
       throw lockError(
         "APP_ALREADY_RUNNING",

@@ -277,3 +277,18 @@ test("ChatGPT completion marker scanning inspects text nodes in every frame and 
   assert.ok(app.includes("Marker occurrences in frames"));
   assert.ok(app.includes("Frame marker scan"));
 });
+
+
+test("browser tab discovery accepts only secure canonical ChatGPT origins", () => {
+  assert.match(app, /url\.protocol !== "https:"/);
+  assert.match(app, /chatgpt\.com", "chat\.openai\.com/);
+  assert.match(app, /url\.username \|\| url\.password/);
+  assert.match(app, /url\.port && url\.port !== "443"/);
+});
+
+test("parallel dashboard warns about duplicate conversations and defaults to unique tabs", () => {
+  assert.match(app, /function normalizeChatTabUrl\(value\)/);
+  assert.match(app, /const defaultParallelUrls = new Set\(\)/);
+  assert.match(app, /hasDuplicateConversations/);
+  assert.match(app, /Remove duplicate tabs pointing to the same ChatGPT conversation/);
+});
