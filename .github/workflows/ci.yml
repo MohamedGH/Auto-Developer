@@ -30,13 +30,16 @@ jobs:
       - name: Install Chromium for Playwright (Ubuntu)
         if: runner.os == 'Linux'
         run: npx playwright install --with-deps chromium
+      - name: Install virtual display for headed Chromium ChatGPT check (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y xvfb
       - name: Install Chromium for Playwright (Windows)
         if: runner.os == 'Windows'
         run: npx playwright install chromium
       - name: Run real-server Playwright and Chromium CDP integration tests (no API mocks)
         run: npm run test:playwright
-      - name: Open ChatGPT in isolated Chromium and inspect the actual landing/new-chat page (no login prerequisite)
+      - name: Open ChatGPT in headed isolated Chromium and inspect the actual landing/new-chat page (no login prerequisite)
         if: runner.os == 'Linux'
         env:
-          AUTO_DEVELOPER_CHATGPT_HEADLESS: '1'
-        run: npm run test:chatgpt:page
+          AUTO_DEVELOPER_CHATGPT_CHALLENGE_WAIT_MS: '30000'
+        run: xvfb-run -a npm run test:chatgpt:page
