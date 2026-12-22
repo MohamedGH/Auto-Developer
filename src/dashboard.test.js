@@ -40,6 +40,20 @@ test("dashboard exposes multi-chat selection, parallel start, worker monitoring 
 });
 
 
+test("parallel stopped runs can resume and retry resets the associated worker for recovery", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");
+  const parallelStart = server.slice(server.indexOf('app.post("/api/parallel/start"'), server.indexOf('app.post("/api/parallel/resume"'));
+  const parallelResume = server.slice(server.indexOf('app.post("/api/parallel/resume"'), server.indexOf('app.post("/api/start"'));
+  const retryRoute = server.slice(server.indexOf('app.post("/api/retry"'), server.indexOf('app.get("/api/report"'));
+  assert.ok(parallelStart.includes('["interrupted", "stopped", "error"].includes(state.parallelRun.status)'));
+  assert.ok(parallelResume.includes('["interrupted", "stopped"].includes(parallelRun.status)'));
+  assert.ok(parallelResume.includes('["completed", "pending", "interrupted"].includes(item.status)'));
+  assert.ok(retryRoute.includes('parallelWorker.status = "interrupted"'));
+  assert.ok(app.includes('["interrupted", "stopped"].includes(run.status)'));
+  assert.ok(app.includes("Resume interrupted conversations"));
+});
+
 test("parallel worker checkpoints persist the current ChatGPT conversation URL for safe recovery", () => {
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
   const parallel = fs.readFileSync(path.join(root, "src", "parallel-execution.js"), "utf8");

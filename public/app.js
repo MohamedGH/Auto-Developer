@@ -467,8 +467,9 @@ function renderParallelRun(run) {
     (run.failed ? '<p class="parallel-recovery">Failed commands: ' + escapeHtml(run.failed) + '</p>' : '');
   const browserConnected = lastState && ["ready", "selecting"].includes(lastState.browserStatus) &&
     ["extension", "attached"].includes(lastState.browserMode);
-  resumeButton.hidden = run.status !== "interrupted";
-  resumeButton.disabled = run.status !== "interrupted" || !browserConnected ||
+  const resumableStatus = ["interrupted", "stopped"].includes(run.status);
+  resumeButton.hidden = !resumableStatus;
+  resumeButton.disabled = !resumableStatus || !browserConnected ||
     ["running", "paused", "stopping"].includes(lastState && lastState.status);
 }
 
@@ -960,7 +961,7 @@ $("resumeParallelBtn").addEventListener("click", async () => {
   $("resumeParallelBtn").disabled = true;
   try {
     render(await api("/api/parallel/resume", {}));
-    setNotice("Reprise parallèle démarrée. Chaque worker reprend sa conversation sauvegardée.", "success");
+    setNotice("Reprise parallèle démarrée. Les conversations interrompues ou arrêtées reprennent leurs commandes non terminées.", "success");
   } catch (error) { setNotice(error.message, "error"); refreshState(); }
 });
 
@@ -1004,8 +1005,11 @@ $("stopBtn").addEventListener("click", async () => {
 
 $("retryBtn").addEventListener("click", async () => {
   try {
-    render(await api("/api/retry", {}));
-    setNotice("Failed step reset. Verify the conversation before starting again to avoid duplicate work.", "warning");
+    const result = await api("/api/retry", {});
+    render(result);
+    setNotice(result.parallelRun && result.parallelRun.status === "interrupted"
+      ? "Commande parallèle réinitialisée. Reconnectez les conversations puis utilisez Resume interrupted conversations."
+      : "Failed step reset. Verify the conversation before starting again to avoid duplicate work.", "warning");
   } catch (error) {
     setNotice(error.message, "error");
   }
