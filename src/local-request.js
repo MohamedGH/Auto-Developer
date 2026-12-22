@@ -10,12 +10,12 @@ function readHeader(request, name) {
 
 function parseLocalAuthority(value) {
   const input = String(value || "").trim();
-  if (!input || /[\\/\\s@?#]/.test(input)) return null;
+  if (!input || input.includes("/") || input.includes("\\") || /[\s@?#]/.test(input)) return null;
   try {
     const parsed = new URL("http://" + input);
     if (parsed.username || parsed.password || parsed.pathname !== "/" || parsed.search || parsed.hash) return null;
     return {
-      hostname: parsed.hostname.toLowerCase().replace(/\\.$/, ""),
+      hostname: parsed.hostname.toLowerCase().replace(/\.$/, ""),
       port: Number(parsed.port || 80)
     };
   } catch {

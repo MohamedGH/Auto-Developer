@@ -110,10 +110,10 @@ test("parallel start scopes the completion counter and preflight failures leave 
 test("all specialized queue builders clear stale parallel and feature recovery state", () => {
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
   const routeRanges = [
-    ['app.post("/api/features/prepare"', 'app.post("/api/features/queue"'),
-    ['app.post("/api/features/queue"', 'app.post("/api/features/apply"'),
-    ['app.post("/api/analysis/queue"', 'app.post("/api/analysis/fixes"'),
-    ['app.post("/api/analysis/fixes"', 'app.post("/api/fixes/apply"')
+    ['app.post("/api/features/prepare"', 'app.post("/api/features/queue"'],
+    ['app.post("/api/features/queue"', 'app.post("/api/features/apply"'],
+    ['app.post("/api/analysis/queue"', 'app.post("/api/analysis/fixes"'],
+    ['app.post("/api/analysis/fixes"', 'app.post("/api/fixes/apply"']
   ];
   for (const [start, end] of routeRanges) {
     const route = server.slice(server.indexOf(start), server.indexOf(end));
