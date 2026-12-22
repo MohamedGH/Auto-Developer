@@ -308,12 +308,22 @@ async function loadQueue(prompts) {
 
 async function detectTabs(nextTabs = DEFAULT_TABS) {
   tabs = structuredClone(nextTabs);
+  const supportedValues = nextTabs.filter(tab => {
+    try {
+      const url = new URL(String(tab && tab.url || ""));
+      return url.protocol === "https:" &&
+        ["chatgpt.com", "chat.openai.com"].includes(url.hostname.toLowerCase()) &&
+        !url.username && !url.password && (!url.port || url.port === "443");
+    } catch { return false; }
+  }).map(tab => String(tab.contextIndex) + ":" + String(tab.pageIndex));
   await page.locator("#findBrowserTabsBtn").click();
-  if (nextTabs.length) {
-    await page.waitForFunction(() => {
+  if (supportedValues.length) {
+    await page.waitForFunction(values => {
       const select = document.querySelector("#parallelTabsSelect");
-      return select && !select.disabled && select.options.length > 0;
-    });
+      if (!select || select.disabled) return false;
+      const available = new Set(Array.from(select.options).map(option => option.value));
+      return values.every(value => available.has(value));
+    }, supportedValues);
   } else {
     await page.waitForFunction(() =>
       document.querySelector("#browserTabSelect").textContent.includes("No ChatGPT tabs found") &&
