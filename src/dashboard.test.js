@@ -327,3 +327,14 @@ test("multi-chat controls explain keyboard multi-selection and include touch-fri
   assert.ok(css.includes(".parallel-selection-toolbar button{min-height:38px}"));
   assert.ok(css.includes("button:focus-visible"));
 });
+
+
+test("parallel retry route never references the removed parallelWorker variable after resetting a command", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const routeStart = server.indexOf('app.post("/api/retry"');
+  const routeEnd = server.indexOf('app.get("/api/report"', routeStart);
+  const retryRoute = server.slice(routeStart, routeEnd);
+  assert.ok(retryRoute.includes("const parallelWorkerId = parallelRetry && state.parallelRun"));
+  assert.ok(retryRoute.includes("parallelWorkerId });"));
+  assert.equal(retryRoute.includes("parallelWorker && parallelWorker.id"), false);
+});

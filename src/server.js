@@ -2697,6 +2697,11 @@ app.post("/api/retry", (req, res) => {
   state.currentPrompt = null;
   state.lastError = null;
   const parallelRetry = state.parallelRun && markParallelRunForRetry(state.parallelRun, item.id, state.queue);
+  const parallelWorkerId = parallelRetry && state.parallelRun
+    ? (state.parallelRun.workers.find(worker =>
+      Array.isArray(worker.itemIds) && worker.itemIds.some(id => String(id) === String(item.id))
+    ) || {}).id || null
+    : null;
   if (parallelRetry) {
     const progress = getParallelRunProgress(state.parallelRun, state.queue);
     state.completed = progress.completed;
@@ -2706,7 +2711,7 @@ app.post("/api/retry", (req, res) => {
   }
   state.finishedAt = null;
   persist();
-  log({ type: "prompt_retry_queued", index: item.index + 1, parallelWorkerId: parallelWorker && parallelWorker.id });
+  log({ type: "prompt_retry_queued", index: item.index + 1, parallelWorkerId });
   res.json(publicState());
 });
 
