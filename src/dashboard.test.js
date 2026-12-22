@@ -99,6 +99,21 @@ test("parallel start scopes the completion counter and preflight failures leave 
   assert.ok(parallelResume.includes("entry.record.lastError = error.message"));
 });
 
+test("all specialized queue builders clear stale parallel and feature recovery state", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const routeRanges = [
+    ['app.post("/api/features/prepare"', 'app.post("/api/features/queue"'),
+    ['app.post("/api/features/queue"', 'app.post("/api/features/apply"'),
+    ['app.post("/api/analysis/queue"', 'app.post("/api/analysis/fixes"'),
+    ['app.post("/api/analysis/fixes"', 'app.post("/api/fixes/apply"')
+  ];
+  for (const [start, end] of routeRanges) {
+    const route = server.slice(server.indexOf(start), server.indexOf(end));
+    assert.ok(route.includes("state.parallelRun = null"), "Missing parallel-run reset in " + start);
+    assert.ok(route.includes("state.featureRecovery = null"), "Missing feature-recovery reset in " + start);
+  }
+});
+
 test("replacing the prompt queue clears stale parallel-run and feature-recovery state", () => {
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
   const queueRoute = server.slice(server.indexOf('app.post("/api/queue"'), server.indexOf('app.post("/api/settings"'));

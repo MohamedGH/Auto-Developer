@@ -606,6 +606,8 @@ app.post("/api/features/prepare", async (req, res) => {
       planPrompt, planResponse: "", planStatus: "queued", status: "plan_queued",
       pipeline: null, remoteUrl: ""
     };
+    state.parallelRun = null;
+    state.featureRecovery = null;
     state.queue = [{
       id: crypto.randomUUID(), kind: "feature_plan", featureProjectId: project.id,
       label: "Feature plan: " + project.repository, text: planPrompt,
@@ -657,6 +659,8 @@ app.post("/api/features/queue", (req, res) => {
     project.features.forEach(feature => { feature.status = "queued"; });
     project.status = "implementation_queued";
     project.pipeline = null;
+    state.parallelRun = null;
+    state.featureRecovery = null;
     state.queue = items;
     state.currentIndex = 0;
     state.completed = 0;
@@ -1484,6 +1488,8 @@ app.post("/api/analysis/queue", (req, res) => {
     return res.status(500).json({ error: "The saved analysis prompt is unavailable. Prepare the analysis again." });
   }
 
+  state.parallelRun = null;
+  state.featureRecovery = null;
   state.queue = [{
     id: crypto.randomUUID(),
     kind: "analysis",
@@ -1520,6 +1526,8 @@ app.post("/api/analysis/fixes", (req, res) => {
   const selected = state.analysis.findings.filter(finding => selectedIds.includes(finding.id));
   if (!selected.length) return res.status(400).json({ error: "Select at least one finding to correct." });
 
+  state.parallelRun = null;
+  state.featureRecovery = null;
   state.queue = selected.map((finding, index) => {
     const excerpt = readFileExcerpt(state.analysis.workspacePath, finding.file, finding.line);
     return {
