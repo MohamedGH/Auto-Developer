@@ -14,6 +14,9 @@ const {
 const ROOT = path.join(__dirname, "..");
 const SERVER_FILE = path.join(ROOT, "src", "server.js");
 const SERVER_DATA_DIR = path.join(os.tmpdir(), "auto-developer-chatgpt-e2e-" + process.pid);
+const DIAGNOSTICS_DIR = process.env.RUNNER_TEMP
+  ? path.join(process.env.RUNNER_TEMP, "auto-developer-chatgpt-e2e-diagnostics")
+  : path.join(os.tmpdir(), "auto-developer-chatgpt-e2e-diagnostics-" + process.pid);
 const SERVER_START_TIMEOUT_MS = 30000;
 const CHATGPT_PAGE_READY_TIMEOUT_MS = 20000;
 const CHATGPT_CHALLENGE_WAIT_MS = Number(process.env.AUTO_DEVELOPER_CHATGPT_CHALLENGE_WAIT_MS) ||
@@ -45,6 +48,182 @@ function normalizeConversationUrl(value) {
 function isConversationRoute(value) {
   const url = parseUrl(value);
   return Boolean(url && /^\/c\/[^/]+/.test(url.pathname));
+}
+
+function watchChatGptPage(page, label) {
+  const signals = { responses: [], requestFailures: [], consoleErrors: [], pageErrors: [] };
+  const keepRecent = (list, entry) => {
+    list.push(entry);
+    if (list.length > 100) list.splice(0, list.length - 100);
+  };
+  page.on("response", response => {
+    try {
+      const url = new URL(response.url());
+      if (url.hostname !== "chatgpt.com" && url.hostname !== "chat.openai.com") return;
+      if (!/backend-api|conversation|auth|login|token|chat/i.test(url.pathname)) return;
+      keepRecent(signals.responses, {
+        at: new Date().toISOString(),
+        method: response.request().method(),
+        path: url.pathname.slice(0, 300),
+        status: response.status()
+      });
+    } catch {}
+  });
+  page.on("requestfailed", request => {
+    try {
+      const url = new URL(request.url());
+      if (url.hostname !== "chatgpt.com" && url.hostname !== "chat.openai.com") return;
+      keepRecent(signals.requestFailures, {
+        at: new Date().toISOString(),
+        method: request.method(),
+        path: url.pathname.slice(0, 300),
+        error: String(request.failure() && request.failure().errorText || "request_failed").slice(0, 300)
+      });
+    } catch {}
+  });
+  page.on("console", message => {
+    if (message.type() !== "error") return;
+    keepRecent(signals.consoleErrors, String(message.text() || "").slice(0, 500));
+  });
+  page.on("pageerror", error => keepRecent(signals.pageErrors, String(error && error.message || error).slice(0, 500)));
+  return { page, label, signals };
+}
+
+async function capturePageFailureDiagnostics(entry, diagnosticsDir) {
+  const { page, label, signals } = entry;
+  const details = { label, signals };
+  if (!page || page.isClosed()) {
+    details.closed = true;
+    return details;
+  }
+  details.snapshot = await page.evaluate(() => {
+    const visible = element => {
+      const style = getComputedStyle(element);
+      const rect = element.getBoundingClientRect();
+      return style.visibility !== "hidden" && style.display !== "none" && rect.width > 0 && rect.height > 0;
+    };
+    const texts = selector => Array.from(document.querySelectorAll(selector))
+      .filter(visible)
+      .slice(-5)
+      .map(element => String(element.innerText || element.textContent || "").trim().slice(0, 2400));
+    const composer = Array.from(document.querySelectorAll(
+      '#prompt-textarea, [data-testid="prompt-textarea"], textarea[placeholder], textarea, [contenteditable="true"][role="textbox"]'
+    )).find(visible);
+    return {
+      url: location.href,
+      title: document.title,
+      readyState: document.readyState,
+      bodyText: String(document.body && document.body.innerText || "").slice(-10000),
+      userMessages: texts('[data-message-author-role="user"]'),
+      assistantMessages: texts('[data-message-author-role="assistant"]'),
+      loginControls: Array.from(document.querySelectorAll('a,button,[role="button"],form'))
+        .filter(visible)
+        .filter(element => /log in|sign in|sign up|continue|connexion|inscription/i.test(
+          String(element.innerText || element.textContent || "") + " " +
+          String(element.getAttribute("aria-label") || "") + " " +
+          String(element.getAttribute("action") || "")
+        ))
+        .slice(0, 20)
+        .map(element => ({
+          tag: element.tagName.toLowerCase(),
+          role: element.getAttribute("role") || "",
+          text: String(element.innerText || element.textContent || "").trim().slice(0, 300),
+          ariaLabel: element.getAttribute("aria-label") || "",
+          action: element.getAttribute("action") || ""
+        })),
+      composer: composer ? {
+        tag: composer.tagName.toLowerCase(),
+        placeholder: composer.getAttribute("placeholder") || "",
+        ariaLabel: composer.getAttribute("aria-label") || "",
+        value: "value" in composer ? String(composer.value || "").slice(0, 500) : String(composer.innerText || "").slice(0, 500),
+        disabled: Boolean(composer.disabled)
+      } : null,
+      sendButtons: Array.from(document.querySelectorAll(
+        '[data-testid="send-button"], button[aria-label*="Send" i], button[aria-label*="Envoyer" i]'
+      )).filter(visible).slice(0, 5).map(element => ({
+        ariaLabel: element.getAttribute("aria-label") || "",
+        disabled: Boolean(element.disabled)
+      })),
+      stopButtons: Array.from(document.querySelectorAll(
+        '[data-testid="stop-button"], button[aria-label*="Stop" i], button[aria-label*="Arrêter" i]'
+      )).filter(visible).length
+    };
+  }).catch(error => ({ snapshotError: String(error && error.message || error).slice(0, 500), url: page.url() }));
+  const screenshotPath = path.join(diagnosticsDir, label.toLowerCase().replace(/[^a-z0-9]+/g, "-") + ".png");
+  try {
+    await page.screenshot({ path: screenshotPath, fullPage: false, timeout: 10000 });
+    details.screenshot = screenshotPath;
+  } catch (error) {
+    details.screenshotError = String(error && error.message || error).slice(0, 400);
+  }
+  return details;
+}
+
+async function collectFailureDiagnostics(api, watchedPages, failure) {
+  await fs.promises.rm(DIAGNOSTICS_DIR, { recursive: true, force: true }).catch(() => {});
+  await fs.promises.mkdir(DIAGNOSTICS_DIR, { recursive: true });
+  const result = {
+    capturedAt: new Date().toISOString(),
+    failure: String(failure && failure.stack || failure || "unknown_failure").slice(0, 5000),
+    app: null,
+    chatgpt: null,
+    pages: []
+  };
+  if (api) {
+    try {
+      const state = await api.getState();
+      result.app = {
+        status: state.status,
+        browserStatus: state.browserStatus,
+        browserMode: state.browserMode,
+        lastError: state.lastError,
+        activeOperation: state.activeOperation ? {
+          status: state.activeOperation.status,
+          stage: state.activeOperation.stage,
+          message: state.activeOperation.message,
+          lastProgressAt: state.activeOperation.lastProgressAt
+        } : null,
+        queue: (state.queue || []).map(item => ({
+          label: item.label || item.kind || "Prompt",
+          status: item.status,
+          error: item.error || null,
+          responseLength: String(item.response || "").length,
+          execution: item.execution ? {
+            phase: item.execution.phase || null,
+            completionMarker: item.execution.completionMarker || null,
+            submittedAt: item.execution.submittedAt || null,
+            responseReceivedAt: item.execution.responseReceivedAt || null
+          } : null
+        }))
+      };
+    } catch (error) {
+      result.appError = String(error && error.message || error).slice(0, 500);
+    }
+    try {
+      result.chatgpt = await api.getDiagnostics();
+    } catch (error) {
+      result.chatgptError = String(error && error.message || error).slice(0, 500);
+    }
+  }
+  for (const entry of watchedPages) {
+    result.pages.push(await capturePageFailureDiagnostics(entry, DIAGNOSTICS_DIR));
+  }
+  const filePath = path.join(DIAGNOSTICS_DIR, "diagnostics.json");
+  await fs.promises.writeFile(filePath, JSON.stringify(result, null, 2) + "\n", "utf8");
+  console.error("\nDIAGNOSTICS DU TEST CHATGPT RÉEL : " + filePath);
+  console.error(JSON.stringify({
+    failure: result.failure,
+    app: result.app,
+    chatgpt: result.chatgpt ? {
+      capturedAt: result.chatgpt.capturedAt,
+      appStatus: result.chatgpt.appStatus,
+      lastError: result.chatgpt.lastError,
+      task: result.chatgpt.task,
+      operations: (result.chatgpt.operations || []).slice(0, 40),
+      events: (result.chatgpt.events || []).slice(0, 30)
+    } : null,
+    pages: result.pages
+  }, null, 2).slice(0, 24000));
 }
 
 async function waitForServer(origin, child) {
@@ -288,6 +467,16 @@ async function createApiClient(origin) {
       const response = await fetch(origin + "/api/state");
       if (!response.ok) throw new Error("Lecture de l'état Auto Developer impossible : HTTP " + response.status);
       return response.json();
+    },
+    getDiagnostics: async () => {
+      const response = await fetch(origin + "/api/diagnostics/chatgpt?full=1", {
+        headers: { "X-Auto-Developer-Token": token }
+      });
+      const text = await response.text();
+      let result = {};
+      try { result = text ? JSON.parse(text) : {}; } catch {}
+      if (!response.ok) throw new Error("Lecture des diagnostics ChatGPT impossible : HTTP " + response.status + " " + (result.error || text));
+      return result;
     }
   };
 }
@@ -315,6 +504,7 @@ function findTabForPage(tabs, page, browser) {
 
 async function waitForSingleQueue(api, label) {
   const startedAt = Date.now();
+  let lastProgressAt = 0;
   while (Date.now() - startedAt < CHATGPT_RUN_TIMEOUT_MS) {
     const state = await api.getState();
     const item = state.queue && state.queue[0];
@@ -324,6 +514,16 @@ async function waitForSingleQueue(api, label) {
     if (item && item.status === "completed" && state.status === "completed") {
       if (!String(item.response || "").trim()) throw new Error(label + " est terminé mais aucune réponse n'a été enregistrée.");
       return item.response;
+    }
+    if (Date.now() - lastProgressAt >= 15000) {
+      lastProgressAt = Date.now();
+      console.log("[" + label + "] attente de réponse réelle : " + JSON.stringify({
+        elapsedSeconds: Math.round((Date.now() - startedAt) / 1000),
+        appStatus: state.status,
+        promptStatus: item && item.status || "not_available",
+        stage: state.activeOperation && state.activeOperation.stage || null,
+        progress: state.activeOperation && state.activeOperation.message || null
+      }));
     }
     await sleep(1000);
   }
@@ -389,6 +589,7 @@ async function main() {
   let origin = null;
   let serverDataCreated = false;
   let failure = null;
+  const watchedPages = [];
 
   try {
     await fs.promises.mkdir(SERVER_DATA_DIR, { recursive: true });
@@ -425,12 +626,14 @@ async function main() {
     const context = contexts[0];
     let firstPage = context.pages().find(page => isChatGptHost(page.url()));
     if (!firstPage) firstPage = await context.newPage();
+    watchedPages.push(watchChatGptPage(firstPage, "Conversation A"));
     if (!isChatGptHost(firstPage.url())) {
       await firstPage.goto(CHATGPT_HOME_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
     }
 
     const firstPreparation = await openOrCreateNewConversation(firstPage, "Conversation A");
     const secondPage = await context.newPage();
+    watchedPages.push(watchChatGptPage(secondPage, "Conversation B"));
     await secondPage.goto(CHATGPT_HOME_URL, { waitUntil: "domcontentloaded", timeout: 60000 });
     const secondPreparation = await openOrCreateNewConversation(secondPage, "Conversation B");
 
@@ -528,6 +731,9 @@ async function main() {
     console.log("Résultats : " + finalState.queue.map(item => item.status).join(", "));
   } catch (error) {
     failure = error;
+    await collectFailureDiagnostics(api, watchedPages, failure).catch(diagnosticError => {
+      console.error("Impossible de collecter les diagnostics E2E : " + String(diagnosticError && diagnosticError.message || diagnosticError));
+    });
   } finally {
     if (api && origin) {
       try {
