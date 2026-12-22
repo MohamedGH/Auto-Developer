@@ -394,9 +394,9 @@ test("Playwright scenario 2: detects only ChatGPT URLs and preserves selected co
 
   const refreshedTabs = [
     { contextIndex: 2, pageIndex: 8, title: "Chat Beta moved", url: "https://chatgpt.com/c/beta" },
-    { contextIndex: 2, pageIndex: 9, title: "Duplicate Alpha moved", url: "https://chatgpt.com/c/alpha#latest" },
+    { contextIndex: 2, pageIndex: 9, title: "Chat Gamma", url: "https://chatgpt.com/c/gamma" },
     { contextIndex: 2, pageIndex: 10, title: "Chat Alpha moved", url: "https://chatgpt.com/c/alpha" },
-    { contextIndex: 2, pageIndex: 11, title: "Chat Gamma", url: "https://chatgpt.com/c/gamma" }
+    { contextIndex: 2, pageIndex: 11, title: "Duplicate Alpha moved", url: "https://chatgpt.com/c/alpha#latest" }
   ];
   await detectTabs(refreshedTabs);
   assert.deepEqual(await page.locator("#parallelTabsSelect option:checked").evaluateAll(nodes => nodes.map(node => node.value)), ["2:8", "2:10"]);
