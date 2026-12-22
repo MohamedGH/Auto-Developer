@@ -529,7 +529,10 @@ function requireLocalToken(req, res, next) {
 }
 
 app.disable("x-powered-by");
-app.use(express.json({ limit: "1mb" }));
+// A full queue may contain 200 prompts of up to 30,000 characters each.
+// 32 MiB leaves room for UTF-8 expansion and JSON serialization overhead.
+const MAX_JSON_BODY_BYTES = 32 * 1024 * 1024;
+app.use(express.json({ limit: MAX_JSON_BODY_BYTES }));
 app.use("/api", (req, res, next) => {
   res.set("Cache-Control", "no-store");
   next();

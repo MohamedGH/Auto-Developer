@@ -7,6 +7,14 @@ const root = path.join(__dirname, "..");
 const html = fs.readFileSync(path.join(root, "public", "index.html"), "utf8");
 const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");
 
+test("JSON request limit can carry the largest supported prompt queue", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  assert.ok(server.includes("const MAX_JSON_BODY_BYTES = 32 * 1024 * 1024"));
+  assert.ok(server.includes("express.json({ limit: MAX_JSON_BODY_BYTES })"));
+  const maximumQueue = JSON.stringify({ prompts: Array.from({ length: 200 }, () => "😀".repeat(15000)) });
+  assert.ok(Buffer.byteLength(maximumQueue, "utf8") < 32 * 1024 * 1024);
+});
+
 test("dashboard JavaScript references only elements present in index.html", () => {
   const ids = new Set(Array.from(html.matchAll(/\bid="([^"]+)"/g), match => match[1]));
   const references = Array.from(app.matchAll(/\$\(["']([^"']+)["']\)/g), match => match[1]);
