@@ -2422,6 +2422,7 @@ app.post("/api/parallel/start", async (req, res) => {
   const requestedTabs = req.body && req.body.tabs;
   if (!Array.isArray(requestedTabs)) return res.status(400).json({ error: "Sélectionnez les conversations ChatGPT à utiliser en parallèle." });
   let tabDetails;
+  const selectedBrowserPages = new Map();
   try {
     tabDetails = requestedTabs.map(selection => {
       const contextIndex = Number(selection && selection.contextIndex);
@@ -2430,10 +2431,16 @@ app.post("/api/parallel/start", async (req, res) => {
       if (selected.page.isClosed()) throw new Error("Un onglet sélectionné est fermé. Actualisez la détection des conversations.");
       const actualUrl = selected.page.url();
       assertParallelTabUnchanged(selection && selection.expectedUrl, actualUrl);
+      selectedBrowserPages.set(contextIndex + ":" + pageIndex, selected);
       return { contextIndex, pageIndex, title: "", url: actualUrl };
     });
     for (let i = 0; i < tabDetails.length; i++) {
-      const selected = selectBrowserPage(runner.browser, tabDetails[i].contextIndex, tabDetails[i].pageIndex);
+      const key = tabDetails[i].contextIndex + ":" + tabDetails[i].pageIndex;
+      const selected = selectedBrowserPages.get(key);
+      if (!selected || selected.page.isClosed()) {
+        throw new Error("Un onglet sélectionné a été fermé pendant la préparation. Actualisez la détection des conversations.");
+      }
+      assertParallelTabUnchanged(tabDetails[i].url, selected.page.url());
       tabDetails[i].title = await selected.page.title().catch(() => "ChatGPT");
     }
   } catch (error) { return res.status(400).json({ error: error.message }); }
@@ -2456,10 +2463,15 @@ app.post("/api/parallel/start", async (req, res) => {
 
   let runtimes;
   try {
-    runtimes = parallelRun.workers.map(record => createParallelWorkerRuntime(
-      parallelRun, record, operationId,
-      selectBrowserPage(runner.browser, record.tab.contextIndex, record.tab.pageIndex)
-    ));
+    runtimes = parallelRun.workers.map(record => {
+      const key = record.tab.contextIndex + ":" + record.tab.pageIndex;
+      const selected = selectedBrowserPages.get(key);
+      if (!selected || selected.page.isClosed()) {
+        throw new Error("Un onglet sélectionné a été fermé ou remplacé avant le démarrage. Actualisez la détection des conversations.");
+      }
+      assertParallelTabUnchanged(record.tab.url, selected.page.url());
+      return createParallelWorkerRuntime(parallelRun, record, operationId, selected);
+    });
     parallelRuntime = { id: parallelRun.id, workers: runtimes.map(runtime => runtime.worker) };
     await Promise.all(runtimes.map(runtime => runtime.worker.waitForComposer(15000)));
   } catch (error) {

@@ -40,6 +40,15 @@ test("dashboard exposes multi-chat selection, parallel start, worker monitoring 
 });
 
 
+test("parallel start keeps the validated Playwright page references through asynchronous title lookup", () => {
+  const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
+  const parallelStart = server.slice(server.indexOf('app.post("/api/parallel/start"'), server.indexOf('app.post("/api/parallel/resume"'));
+  assert.ok(parallelStart.includes("const selectedBrowserPages = new Map()"));
+  assert.ok(parallelStart.includes("selectedBrowserPages.set(contextIndex + \":\" + pageIndex, selected)"));
+  assert.ok(parallelStart.includes("selectedBrowserPages.get(key)"));
+  assert.ok(parallelStart.includes("return createParallelWorkerRuntime(parallelRun, record, operationId, selected)"));
+});
+
 test("parallel start submits the detected tab URL so the server can reject stale tab indexes", () => {
   const app = fs.readFileSync(path.join(root, "public", "app.js"), "utf8");
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
