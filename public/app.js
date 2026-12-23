@@ -141,6 +141,13 @@ function initializeDashboardCards() {
     caret.textContent = "›";
     summary.append(caret);
 
+    summary.addEventListener("click", () => {
+      if (!card.open) {
+        cards.forEach(other => {
+          if (other !== card) other.open = false;
+        });
+      }
+    });
     card.append(summary, body);
     source.replaceWith(card);
     card.addEventListener("toggle", () => {

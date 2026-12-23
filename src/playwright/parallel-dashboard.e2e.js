@@ -189,6 +189,12 @@ test("real-server scenario 5: attaching to a real non-ChatGPT tab is rejected by
 test("real-server scenario 6: the dashboard UI saves a queue through the real API and sees actual empty ChatGPT results", async () => {
   await dashboardPage.reload({ waitUntil: "domcontentloaded" });
   await dashboardPage.waitForFunction(() => document.querySelector("#status")?.textContent === "IDLE");
+  await dashboardPage.locator('details[data-dashboard-card="prompt-workspace"] summary').click();
+  await dashboardPage.waitForFunction(() => {
+    const cards = Array.from(document.querySelectorAll("main > details.dashboard-card"));
+    return document.querySelector('details[data-dashboard-card="prompt-workspace"]')?.open === true &&
+      cards.filter(card => card.open).length === 1;
+  });
   await dashboardPage.locator("#prompts").fill("UI integration prompt one\n---\nUI integration prompt two");
   await dashboardPage.locator("#saveBtn").click();
   await dashboardPage.waitForFunction(() => document.querySelector("#queueCount")?.textContent.startsWith("2"));
@@ -239,18 +245,22 @@ test("primary dashboard workflows are single-open accordion cards with an icon o
   assert.equal(await multiChat.locator(".dashboard-card-content").isVisible(), false);
 
   await multiChat.locator("summary").click();
-  await dashboardPage.waitForFunction(() =>
-    document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === true
-  );
+  await dashboardPage.waitForFunction(() => {
+    const allCards = Array.from(document.querySelectorAll("main > details.dashboard-card"));
+    return document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === true &&
+      allCards.filter(item => item.open).length === 1;
+  });
   assert.equal(await cards.evaluateAll(items => items.filter(item => item.open).length), 1);
   assert.equal(await connect.locator(".dashboard-card-content").isVisible(), false);
   assert.equal(await multiChat.locator(".dashboard-card-content").isVisible(), true);
 
   await existingBrowser.locator("summary").focus();
   await existingBrowser.locator("summary").press("Space");
-  await dashboardPage.waitForFunction(() =>
-    document.querySelector('details[data-dashboard-card="browser-attach"]')?.open === true
-  );
+  await dashboardPage.waitForFunction(() => {
+    const allCards = Array.from(document.querySelectorAll("main > details.dashboard-card"));
+    return document.querySelector('details[data-dashboard-card="browser-attach"]')?.open === true &&
+      allCards.filter(item => item.open).length === 1;
+  });
   assert.equal(await cards.evaluateAll(items => items.filter(item => item.open).length), 1);
   assert.equal(await multiChat.locator(".dashboard-card-content").isVisible(), false);
 });
