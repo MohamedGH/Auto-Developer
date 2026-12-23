@@ -231,6 +231,8 @@ test("real-server scenario 7: application state survives a real server restart i
 
 
 test("primary dashboard workflows are single-open accordion cards with an icon on every closed card", async () => {
+  await dashboardPage.reload({ waitUntil: "domcontentloaded" });
+  await dashboardPage.waitForFunction(() => document.querySelector("#status")?.textContent === "IDLE");
   const cards = dashboardPage.locator("main > details.dashboard-card");
   await dashboardPage.waitForFunction(() => document.querySelectorAll("main > details.dashboard-card").length === 10);
   assert.equal(await cards.count(), 10, "Every top-level workflow section must be a card.");
