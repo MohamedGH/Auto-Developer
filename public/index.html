@@ -98,20 +98,26 @@
       <div class="section-head">
         <div>
           <div class="eyebrow">MULTI-CHAT EXECUTION</div>
-          <h2>Run one prompt queue across several ChatGPT conversations</h2>
-          <p>Load the queue below, select at least two distinct ChatGPT tabs, then start. Prompts are distributed between chats; each chat keeps its own ordered sequence and answers.</p>
+          <h2>Send one prompt to each ChatGPT conversation</h2>
+          <p>Each selected conversation receives exactly one distinct prompt. Prompts are assigned in queue order; extra prompts stay pending for the next run.</p>
         </div>
         <span class="analysis-badge">2–8 chats</span>
       </div>
-      <label for="parallelTabsSelect">Conversations used simultaneously
-        <select id="parallelTabsSelect" multiple size="6" disabled aria-describedby="parallelTabSelectionHelp"><option value="">Connect a browser or detect ChatGPT tabs first</option></select>
-      </label>
+      <select id="parallelTabsSelect" class="parallel-tabs-source" multiple size="6" disabled aria-label="Selected ChatGPT conversations"><option value="">Connect a browser or detect ChatGPT tabs first</option></select>
+      <div class="parallel-card-toolbar">
+        <button class="secondary" id="parallelCardPrev" type="button" disabled aria-label="Previous conversation">‹</button>
+        <span id="parallelCardPosition" aria-live="polite">No conversations detected</span>
+        <button class="secondary" id="parallelCardNext" type="button" disabled aria-label="Next conversation">›</button>
+      </div>
+      <article id="parallelTabCard" class="parallel-tab-card" aria-live="polite">
+        <div class="parallel-card-empty">Find open ChatGPT tabs to display them here.</div>
+      </article>
       <div class="parallel-selection-toolbar">
-        <button class="secondary" id="selectParallelTabsBtn" type="button" disabled>Choose 2 distinct chats</button>
+        <button class="secondary" id="selectParallelTabsBtn" type="button" disabled>Select first 2 chats</button>
         <button class="secondary" id="clearParallelTabsBtn" type="button" disabled>Clear selection</button>
         <span id="parallelSelectedCount" class="parallel-selected-count">0 / 8 selected</span>
       </div>
-      <p id="parallelTabSelectionHelp" class="browser-attach-help">Choose two or more different conversations. On Windows/Linux use Ctrl+click (or Shift for a range); on macOS use Cmd+click. The buttons above also let you select the first two eligible conversations or clear the selection.</p>
+      <p id="parallelTabSelectionHelp" class="browser-attach-help">Use Previous/Next to review one conversation card at a time, then add or remove it from this run. The card shows the prompt that will be sent to that conversation.</p>
       <p id="parallelSelectionFeedback" class="parallel-feedback info" role="status" aria-live="polite">0 conversations selected. Select at least 2 distinct ChatGPT conversations.</p>
       <p id="parallelDistributionPreview" class="parallel-distribution-preview" role="status" aria-live="polite"></p>
       <div class="parallel-actions">

@@ -66,11 +66,10 @@ function createParallelRun(input) {
     if (text.length > 30000) throw new Error("Chaque commande doit contenir au maximum 30 000 caractères.");
     pending.push({ item, index, text, id: promptId });
   }
-  if (pending.length < 2) throw new Error("Chargez au moins deux commandes en attente pour les répartir entre plusieurs conversations.");
-  if (tabs.length > pending.length) throw new Error("Sélectionnez au maximum " + pending.length + " conversations : chaque conversation doit recevoir au moins une commande.");
+  if (pending.length < tabs.length) throw new Error("Chaque conversation doit recevoir exactement un prompt. Chargez au moins " + tabs.length + " prompts en attente ou sélectionnez moins de conversations.");
   const now = input.now || new Date().toISOString();
   const workers = tabs.map((tab, workerIndex) => {
-    const assigned = pending.filter((_entry, promptIndex) => promptIndex % tabs.length === workerIndex);
+    const assigned = pending[workerIndex] ? [pending[workerIndex]] : [];
     return {
       id: "worker-" + (workerIndex + 1), tab, itemIds: assigned.map(entry => entry.id),
       status: "starting", currentIndex: 0, completed: 0, currentPrompt: null,
@@ -79,7 +78,7 @@ function createParallelRun(input) {
   });
   return {
     id: String(input.runId || crypto.randomUUID()), status: "starting", concurrency: workers.length,
-    promptCount: pending.length, completed: 0, failed: 0, startedAt: now, finishedAt: null, workers
+    promptCount: workers.length, completed: 0, failed: 0, startedAt: now, finishedAt: null, workers
   };
 }
 

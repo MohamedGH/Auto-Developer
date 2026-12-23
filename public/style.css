@@ -312,6 +312,23 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 }
 
 
+/* Multi-Chat: one conversation card visible at a time */
+.parallel-tabs-source{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+.parallel-card-toolbar{display:flex;align-items:center;justify-content:center;gap:14px;margin:12px 0 8px}
+.parallel-card-toolbar button{min-width:42px;min-height:40px;font-size:20px}
+.parallel-card-toolbar span{min-width:150px;text-align:center;color:var(--muted);font-size:11px;font-weight:700}
+.parallel-tab-card{min-height:174px;display:grid;align-content:center;gap:12px;padding:18px;border:1px solid #53658f;border-radius:13px;background:linear-gradient(145deg,#17243c,#0d1729);box-shadow:0 10px 28px #050a1426}
+.parallel-tab-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.parallel-tab-card-title{min-width:0;display:grid;gap:6px}
+.parallel-tab-card-title strong{color:#eef2ff;font-size:15px;overflow-wrap:anywhere}
+.parallel-tab-card-title small{color:#9eafcd;font-size:10px;overflow-wrap:anywhere;line-height:1.45}
+.parallel-tab-card-prompt{padding:10px 12px;border:1px solid #354766;border-radius:8px;background:#0a1322;color:#cbd8f3;font-size:11px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;max-height:110px;overflow:auto}
+.parallel-tab-card-actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.parallel-tab-card-actions button{min-height:38px}
+.parallel-tab-card .task-status{white-space:nowrap}
+.parallel-card-empty{color:var(--muted);text-align:center;font-size:12px}
+@media(max-width:600px){.parallel-tab-card{padding:13px;min-height:190px}.parallel-tab-card-head{flex-direction:column}.parallel-tab-card-actions{align-items:stretch}.parallel-tab-card-actions button{width:100%}}
+
 /* Visible browser discovery and tab-connection progress */
 .browser-connection-progress{margin-top:16px;padding:14px;border:1px solid #354766;border-radius:12px;background:#0d1729;display:grid;gap:12px}
 .browser-progress-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}

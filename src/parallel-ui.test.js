@@ -109,8 +109,20 @@ test("dashboard exposes explicit multi-chat selection controls and readable assi
   for (const id of ["selectParallelTabsBtn", "clearParallelTabsBtn", "parallelSelectedCount", "parallelDistributionPreview"]) {
     assert.ok(html.includes('id="' + id + '"'), "Missing " + id);
   }
-  assert.ok(html.includes("Choose 2 distinct chats"));
-  assert.ok(app.includes("Round-robin preview:"));
+  assert.ok(html.includes("Select first 2 chats"));
+  assert.ok(html.includes('id="parallelTabCard"'));
+  assert.ok(app.includes("renderParallelTabCard"));
+  assert.ok(app.includes("One-to-one assignment:"));
+});
+
+test("conversation picker renders one tab card at a time with previous and next navigation", () => {
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "index.html"), "utf8");
+  const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
+  for (const id of ["parallelTabCard", "parallelCardPrev", "parallelCardNext", "parallelCardPosition"]) {
+    assert.ok(html.includes('id="' + id + '"'), "Missing " + id);
+  }
+  assert.match(app, /parallelCardIndex = Math\.max\(0, Math\.min\(parallelCardIndex, tabs\.length - 1\)\)/);
+  assert.match(app, /one prompt in this run/);
 });
 
 test("parallel UI preserves selected conversations by canonical URL after tab indexes are refreshed", () => {

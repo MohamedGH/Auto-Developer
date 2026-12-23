@@ -51,16 +51,15 @@ test("rejects duplicate tab indexes, duplicate conversations and non-ChatGPT pag
   const unrelated = tabs(); unrelated[1].url = "https://example.com";
   assert.throws(() => normalizeParallelTabs(unrelated), /n'est pas une conversation ChatGPT/i);
 });
-test("distributes each queued prompt to exactly one worker in a balanced round-robin", () => {
-  const run = createParallelRun({ queue: queue(7), tabs: tabs(3), runId: "run-1", now: "2026-12-21T08:00:00.000Z" });
+test("assigns exactly one distinct pending prompt to each selected conversation and leaves extras pending", () => {
+  const prompts = queue(7);
+  const run = createParallelRun({ queue: prompts, tabs: tabs(3), runId: "run-1", now: "2026-12-21T08:00:00.000Z" });
   assert.equal(run.status, "starting");
   assert.equal(run.concurrency, 3);
-  assert.deepEqual(run.workers.map(worker => worker.itemIds.length), [3, 2, 2]);
-  assert.deepEqual(run.workers.map(worker => worker.itemIds), [
-    ["prompt-1", "prompt-4", "prompt-7"], ["prompt-2", "prompt-5"], ["prompt-3", "prompt-6"]
-  ]);
-  assert.equal(new Set(run.workers.flatMap(worker => worker.itemIds)).size, 7);
-  assert.equal(run.promptCount, 7);
+  assert.deepEqual(run.workers.map(worker => worker.itemIds), [["prompt-1"], ["prompt-2"], ["prompt-3"]]);
+  assert.equal(new Set(run.workers.flatMap(worker => worker.itemIds)).size, 3);
+  assert.equal(run.promptCount, 3);
+  assert.deepEqual(prompts.slice(3).map(item => item.status), ["pending", "pending", "pending"]);
 });
 test("skips already completed items and refuses failed, active or specialized tasks", () => {
   const prompts = queue(3); prompts[0].status = "completed";
@@ -83,9 +82,9 @@ test("rejects missing or duplicate queue item identifiers before assigning worke
   assert.throws(() => createParallelRun({ queue: duplicateWithCompleted, tabs: tabs(2) }), /identifiants.*dupliqués/i);
 });
 
-test("requires enough pending prompts for each selected conversation", () => {
-  assert.throws(() => createParallelRun({ queue: queue(1), tabs: tabs(2) }), /au moins deux commandes/i);
-  assert.throws(() => createParallelRun({ queue: queue(2), tabs: tabs(3) }), /au maximum 2 conversations/i);
+test("requires at least one pending prompt for every selected conversation", () => {
+  assert.throws(() => createParallelRun({ queue: queue(1), tabs: tabs(2) }), /exactement un prompt/i);
+  assert.throws(() => createParallelRun({ queue: queue(2), tabs: tabs(3) }), /exactement un prompt/i);
 });
 test("recovers every active worker independently and preserves completed responses", () => {
   const prompts = queue(4);

@@ -12,6 +12,7 @@ let browserFlow = {
 };
 let parallelSelectionInitialized = false;
 let parallelActionBusy = false;
+let parallelCardIndex = 0;
 
 const examples = [
   "Inspect this repository before changing anything. Identify its architecture, framework, main user workflows, existing tests, and the five most valuable improvements. Do not modify code in this analysis step. Return a prioritized implementation plan.",
@@ -432,6 +433,56 @@ function renderDetectedBrowserTabs(tabs) {
       '</small></div><span class="browser-tab-status">' + (selected ? "Selected" : "Detected") + '</span></article>';
   }).join("");
 }
+function renderParallelTabCard() {
+  const host = $("parallelTabCard");
+  if (!host) return;
+  const tabs = detectedChatTabs || [];
+  const previous = $("parallelCardPrev");
+  const next = $("parallelCardNext");
+  if (!tabs.length) {
+    host.innerHTML = '<div class="parallel-card-empty">No ChatGPT conversations detected yet.</div>';
+    $("parallelCardPosition").textContent = "No conversations detected";
+    previous.disabled = true; next.disabled = true;
+    return;
+  }
+  parallelCardIndex = Math.max(0, Math.min(parallelCardIndex, tabs.length - 1));
+  const tab = tabs[parallelCardIndex];
+  const key = tab.contextIndex + ":" + tab.pageIndex;
+  const option = Array.from($("parallelTabsSelect").options).find(item => item.value === key);
+  const selected = Boolean(option && option.selected);
+  const queue = lastState && Array.isArray(lastState.queue) ? lastState.queue : [];
+  const prompts = queue.filter(item => item.status === "pending" && (!item.kind || item.kind === "parallel") && String(item.text || "").trim());
+  const selectedOptions = Array.from($("parallelTabsSelect").selectedOptions).filter(item => item.value);
+  const selectedIndex = selectedOptions.findIndex(item => item.value === key);
+  const prompt = selectedIndex >= 0 ? prompts[selectedIndex] : prompts[selectedOptions.length];
+  const preview = prompt ? String(prompt.text || "").trim() : "No pending prompt available for this conversation.";
+  const excerpt = preview.length > 420 ? preview.slice(0, 417) + "…" : preview;
+  host.innerHTML = '<div class="parallel-tab-card-head"><div class="parallel-tab-card-title"><strong>' +
+    escapeHtml(tab.title || "ChatGPT conversation") + '</strong><small>' + escapeHtml(tab.url || "") +
+    '</small></div><span class="task-status ' + (selected ? "completed" : "pending") + '">' +
+    (selected ? "Selected" : "Not selected") + '</span></div><div class="parallel-tab-card-prompt">' +
+    escapeHtml(excerpt) + '</div><div class="parallel-tab-card-actions"><small>' +
+    (selected ? "This conversation receives one prompt in this run." : "Select this conversation to assign it one prompt.") +
+    '</small><button class="' + (selected ? "secondary" : "primary") + '" id="toggleParallelTabCard">' +
+    (selected ? "Remove from run" : "Add this conversation") + '</button></div>';
+  $("parallelCardPosition").textContent = "Conversation " + (parallelCardIndex + 1) + " of " + tabs.length;
+  previous.disabled = parallelCardIndex === 0;
+  next.disabled = parallelCardIndex === tabs.length - 1;
+  $("toggleParallelTabCard").addEventListener("click", () => {
+    if (!option) return;
+    if (selected) option.selected = false;
+    else {
+      const current = selectedOptions.length;
+      if (current >= 8) { setNotice("Maximum 8 conversations per run.", "warning"); return; }
+      if (current >= prompts.length) { setNotice("Add another pending prompt before selecting another conversation.", "warning"); return; }
+      option.selected = true;
+    }
+    parallelSelectionInitialized = true;
+    renderParallelTabCard();
+    updateParallelSelectionFeedback();
+  });
+}
+
 function populateChatGptTabs(tabs, options = {}) {
   const select = $("browserTabSelect");
   const parallelSelect = $("parallelTabsSelect");
@@ -451,6 +502,7 @@ function populateChatGptTabs(tabs, options = {}) {
     parallelSelect.add(new Option("No ChatGPT tabs found", ""));
     select.disabled = true;
     parallelSelect.disabled = true;
+    renderParallelTabCard();
     $("connectBrowserTabBtn").disabled = true;
     setNotice("No ChatGPT tab was detected. Open a conversation on chatgpt.com and run detection again.", "warning");
     updateParallelSelectionFeedback();
@@ -482,6 +534,8 @@ function populateChatGptTabs(tabs, options = {}) {
   select.disabled = false;
   $("connectBrowserTabBtn").disabled = false;
   renderDetectedBrowserTabs(chatTabs);
+  parallelCardIndex = 0;
+  renderParallelTabCard();
   updateBrowserFlow("review", "success", chatTabs.length + " ChatGPT tab(s) found. Select the conversation to connect.");
   updateParallelSelectionFeedback();
   return chatTabs.length;
@@ -516,10 +570,11 @@ function updateParallelSelectionFeedback() {
 
   if (selected.length < 2) { message += " Select at least 2 distinct conversations."; ready = false; }
   if (selected.length > 8) { message += " Maximum: 8 conversations."; ready = false; }
-  if (selected.length > pending) { message += " Select no more conversations than available prompts."; ready = false; }
+  if (selected.length > pending) { message += " Add more prompts or remove conversations: one prompt is required per selected tab."; ready = false; }
   if (hasDuplicateConversations) { message += " Remove duplicate tabs pointing to the same ChatGPT conversation."; ready = false; }
   if (!connected) { message += " Connect the browser first."; ready = false; }
   if (pending < 2) { message += " Load at least 2 valid pending general prompts."; ready = false; }
+  if (selected.length >= 2 && selected.length <= pending) message += " Each selected tab will receive exactly one prompt; extra prompts remain pending.";
   if (queueSummary.specializedPending) {
     message += " " + queueSummary.specializedPending + " specialized task(s) cannot run in Multi-Chat; use their dedicated pipeline.";
     ready = false;
@@ -565,10 +620,10 @@ function updateParallelSelectionFeedback() {
   const distribution = $("parallelDistributionPreview");
   if (distribution) {
     const counts = window.AutoDeveloperParallelUI.getAssignmentCounts(pending, selected.length);
-    distribution.textContent = selected.length >= 2 && pending >= 2
-      ? "Round-robin preview: " + selectedTabs.map((tab, index) =>
-          (tab && tab.title || "Chat " + (index + 1)) + " — " + (counts[index] || 0) + " prompt(s)"
-        ).join(" · ")
+    distribution.textContent = selected.length >= 2 && pending >= selected.length
+      ? "One-to-one assignment: " + selectedTabs.map((tab, index) =>
+          (tab && tab.title || "Chat " + (index + 1)) + " ← Prompt " + (index + 1)
+        ).join(" · ") + (pending > selected.length ? " · " + (pending - selected.length) + " prompt(s) left pending" : "")
       : "";
   }
 }
@@ -682,6 +737,7 @@ function renderParallelRun(run) {
 
 function render(state) {
   lastState = state;
+  renderParallelTabCard();
   if (state.lastBrowserTab) {
     if (state.lastBrowserTab.mode === "extension" && state.lastBrowserTab.channel) {
       $("browserExtensionChannel").value = state.lastBrowserTab.channel;
@@ -1155,8 +1211,11 @@ $("closeBrowserBtn").addEventListener("click", async () => {
 
 $("parallelTabsSelect").addEventListener("change", () => {
   parallelSelectionInitialized = true;
+  renderParallelTabCard();
   updateParallelSelectionFeedback();
 });
+$("parallelCardPrev").addEventListener("click", () => { parallelCardIndex = Math.max(0, parallelCardIndex - 1); renderParallelTabCard(); });
+$("parallelCardNext").addEventListener("click", () => { parallelCardIndex = Math.min(detectedChatTabs.length - 1, parallelCardIndex + 1); renderParallelTabCard(); });
 
 $("pauseParallelBtn").addEventListener("click", () => runParallelControl("/api/pause"));
 $("resumePausedParallelBtn").addEventListener("click", () => runParallelControl("/api/resume"));
@@ -1195,12 +1254,14 @@ $("selectParallelTabsBtn").addEventListener("click", () => {
     if (usedUrls.size === 2) break;
   }
   parallelSelectionInitialized = true;
+  renderParallelTabCard();
   updateParallelSelectionFeedback();
 });
 
 $("clearParallelTabsBtn").addEventListener("click", () => {
   Array.from($("parallelTabsSelect").options).forEach(option => { option.selected = false; });
   parallelSelectionInitialized = true;
+  renderParallelTabCard();
   updateParallelSelectionFeedback();
 });
 
@@ -1221,7 +1282,7 @@ $("startParallelBtn").addEventListener("click", async () => {
   parallelActionBusy = true;
   updateParallelSelectionFeedback();
   const actionFeedback = $("parallelActionFeedback");
-  actionFeedback.textContent = "Starting parallel execution… Checking the selected tabs and distributing pending prompts.";
+  actionFeedback.textContent = "Starting parallel execution… Checking each selected tab and assigning one prompt per conversation.";
   actionFeedback.className = "parallel-feedback info";
   try {
     const state = await api("/api/parallel/start", { tabs });
@@ -1229,12 +1290,12 @@ $("startParallelBtn").addEventListener("click", async () => {
     const run = state.parallelRun;
     const workers = run && Array.isArray(run.workers) ? run.workers : [];
     const assignments = workers.map(worker =>
-      (worker.tab && worker.tab.title || worker.id) + ": " + (worker.itemIds || []).length + " prompt(s)"
+      (worker.tab && worker.tab.title || worker.id) + ": " + ((worker.itemIds || []).length ? "1 prompt assigned" : "no prompt")
     );
     actionFeedback.textContent = "Parallel execution started successfully · " + workers.length + " conversation(s) · " +
       (run && run.promptCount || 0) + " prompt(s). " + assignments.join(" | ");
     actionFeedback.className = "parallel-feedback success";
-    setNotice("Multi-Chat démarré : " + workers.length + " conversations exécutent leurs commandes en parallèle.", "success");
+    setNotice("Multi-Chat démarré : un prompt envoyé à chacune des " + workers.length + " conversations sélectionnées.", "success");
   } catch (error) {
     actionFeedback.textContent = "Start failed: " + error.message + " No parallel run was confirmed. Review the selection and queue, then try again.";
     actionFeedback.className = "parallel-feedback error";

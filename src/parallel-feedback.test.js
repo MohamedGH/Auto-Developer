@@ -21,12 +21,15 @@ test("multi-chat selection feedback updates on every selection change", () => {
   assert.match(app, /Load at least 2 valid pending general prompts/);
   assert.match(app, /Connect the browser first/);
   assert.match(app, /Ready to start/);
+  assert.match(app, /exactly one prompt/);
+  assert.match(app, /one prompt is required per selected tab/);
 });
 
 test("starting multi-chat reports progress, per-conversation assignments and failures", () => {
   assert.match(app, /Starting parallel execution/);
   assert.match(app, /Parallel execution started successfully/);
-  assert.match(app, /itemIds \|\| \[\]\)\.length \+ " prompt\(s\)"/);
+  assert.match(app, /"1 prompt assigned"/);
+  assert.match(app, /one prompt per conversation/);
   assert.match(app, /Start failed:/);
   assert.match(app, /No parallel run was confirmed/);
 });
