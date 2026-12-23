@@ -77,6 +77,20 @@
         </label>
         <button class="primary" id="connectBrowserTabBtn" disabled>Connect selected tab</button>
       </div>
+      <section id="browserConnectionProgress" class="browser-connection-progress" aria-label="Browser connection progress" aria-live="polite">
+        <div class="browser-progress-heading">
+          <div><strong id="browserProgressTitle">Browser connection not started</strong><span id="browserProgressMessage">Find open tabs to begin. Each action will be shown here.</span></div>
+          <span id="browserProgressPercent" class="browser-progress-percent">0%</span>
+        </div>
+        <div class="browser-progress-track" role="progressbar" aria-label="Browser connection progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="browserProgressBar"><span id="browserProgressFill"></span></div>
+        <ol id="browserProgressSteps" class="browser-progress-steps">
+          <li data-step="discover" class="pending"><span class="browser-step-icon">1</span><div><strong>Find open browser tabs</strong><small>Waiting to scan Chrome / Edge.</small></div><span class="browser-step-state">Waiting</span></li>
+          <li data-step="review" class="pending"><span class="browser-step-icon">2</span><div><strong>Review detected ChatGPT tabs</strong><small>Waiting for tab discovery.</small></div><span class="browser-step-state">Waiting</span></li>
+          <li data-step="connect" class="pending"><span class="browser-step-icon">3</span><div><strong>Connect selected tab</strong><small>Waiting for a selection.</small></div><span class="browser-step-state">Waiting</span></li>
+          <li data-step="verify" class="pending"><span class="browser-step-icon">4</span><div><strong>Verify ChatGPT conversation</strong><small>Check the page and prompt composer.</small></div><span class="browser-step-state">Waiting</span></li>
+        </ol>
+        <div id="browserDetectedTabCards" class="browser-detected-tab-cards"><p class="browser-tabs-empty">No tabs scanned yet.</p></div>
+      </section>
       <p class="browser-attach-help"><strong>Alternative without the extension:</strong> the default <code>remote-debugging://chrome</code> connects to the current Chrome installation. First open <code>chrome://inspect/#remote-debugging</code> and enable <strong>Allow remote debugging for this browser instance</strong>. For Edge, use <code>remote-debugging://msedge</code>. A manual <code>http://127.0.0.1:9222</code> endpoint still requires a browser started with <code>--remote-debugging-port=9222</code>. You can use either this method or the Playwright Extension connection above.</p>
     </section>
 
