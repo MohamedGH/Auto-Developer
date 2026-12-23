@@ -202,6 +202,12 @@ test("real-server scenario 6: the dashboard UI saves a queue through the real AP
     "UI integration prompt one", "UI integration prompt two"
   ]);
 
+  await dashboardPage.locator('details[data-dashboard-card="browser-attach"] summary').click();
+  await dashboardPage.waitForFunction(() => {
+    const cards = Array.from(document.querySelectorAll("main > details.dashboard-card"));
+    return document.querySelector('details[data-dashboard-card="browser-attach"]')?.open === true &&
+      cards.filter(card => card.open).length === 1;
+  });
   await dashboardPage.locator("#cdpEndpoint").fill(browserProcess.endpoint);
   await dashboardPage.locator("#findBrowserTabsBtn").click();
   await dashboardPage.waitForFunction(() =>
