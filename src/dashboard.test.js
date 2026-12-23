@@ -350,6 +350,10 @@ test("primary workflows render as accessible one-at-a-time dashboard cards with 
   assert.ok(app.includes("other.open = false"));
   assert.ok(app.includes('icon.className = "dashboard-card-icon"'));
   assert.ok(app.includes('caret.className = "dashboard-card-caret"'));
+  assert.match(css, /\.dashboard-card-summary\{position:relative;/);
+  assert.match(css, /\.dashboard-card-icon\{position:absolute;left:18px;top:50%;transform:translateY\(-50%\)/);
+  assert.match(css, /\.dashboard-card-summary\{min-height:68px;padding:12px 12px 12px 50px/);
+  assert.match(css, /\.dashboard-card-icon\{left:12px;width:36px/);
   assert.ok(css.includes(".dashboard-card-summary:focus-visible"));
   assert.ok(css.includes(".dashboard-card[open]>.dashboard-card-summary .dashboard-card-caret"));
 });

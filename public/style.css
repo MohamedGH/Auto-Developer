@@ -26,11 +26,11 @@ label{display:grid;gap:5px;margin:10px 0}input{width:100%;background:var(--panel
 /* Primary dashboard accordion cards: only one workflow is expanded at a time */
 .dashboard-card{display:block;padding:0;overflow:hidden}
 .dashboard-card.setup-strip{display:block}
-.dashboard-card-summary{display:flex;align-items:center;gap:13px;min-height:76px;padding:15px 19px;cursor:pointer;list-style:none;user-select:none;transition:background .16s ease}
+.dashboard-card-summary{position:relative;display:flex;align-items:center;gap:13px;min-height:76px;padding:15px 19px 15px 60px;cursor:pointer;list-style:none;user-select:none;transition:background .16s ease}
 .dashboard-card-summary::-webkit-details-marker{display:none}
 .dashboard-card-summary:hover{background:#ffffff08}
 .dashboard-card-summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px;border-radius:12px}
-.dashboard-card-icon{flex:none;width:40px;height:40px;display:grid;place-items:center;border:1px solid #43567a;border-radius:12px;background:#1a2945;font-size:19px}
+.dashboard-card-icon{position:absolute;left:18px;top:50%;transform:translateY(-50%);flex:none;width:40px;height:40px;display:grid;place-items:center;border:1px solid #43567a;border-radius:12px;background:#1a2945;font-size:19px}
 .dashboard-card-heading{flex:1;min-width:0}
 .dashboard-card-heading h2{margin:2px 0 4px;font-size:16px;line-height:1.3}
 .dashboard-card-heading p{margin:0;font-size:11px;line-height:1.45}
@@ -50,8 +50,8 @@ label{display:grid;gap:5px;margin:10px 0}input{width:100%;background:var(--panel
 .dashboard-grid-card>.dashboard-card-summary{min-height:76px}
 .dashboard-card[hidden]{display:none}
 @media(max-width:650px){
-  .dashboard-card-summary{min-height:68px;padding:12px;gap:10px}
-  .dashboard-card-icon{width:36px;height:36px;border-radius:10px;font-size:17px}
+  .dashboard-card-summary{min-height:68px;padding:12px 12px 12px 50px;gap:10px}
+  .dashboard-card-icon{left:12px;width:36px;height:36px;border-radius:10px;font-size:17px}
   .dashboard-card-heading h2{font-size:14px}
   .dashboard-card-heading p{font-size:10px}
   .dashboard-card-badge{display:none}

@@ -250,6 +250,14 @@ test("primary dashboard workflows are single-open accordion cards with an icon o
   const existingBrowser = dashboardPage.locator('details[data-dashboard-card="browser-attach"]');
   assert.equal(await connect.getAttribute("open"), "");
   assert.equal(await cards.locator(".dashboard-card-icon").count(), 10);
+  assert.equal(await cards.locator(".dashboard-card-icon").evaluateAll(icons => icons.every(icon => getComputedStyle(icon).position === "absolute")), true,
+    "Every icon must occupy a fixed side slot instead of shifting with the heading.");
+  assert.equal(await multiChat.locator(".dashboard-card-icon").isVisible(), true,
+    "The side icon must remain visible while its card is closed.");
+  const closedIconBox = await multiChat.locator(".dashboard-card-icon").boundingBox();
+  const closedHeadingBox = await multiChat.locator(".dashboard-card-heading").boundingBox();
+  assert.ok(closedIconBox.x + closedIconBox.width <= closedHeadingBox.x,
+    "The icon must sit to the left of the card heading.");
   assert.equal(await multiChat.locator(".dashboard-card-content").isVisible(), false);
 
   await multiChat.locator("summary").click();
