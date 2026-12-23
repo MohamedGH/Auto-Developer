@@ -319,8 +319,8 @@ test("parallel worker cards expose bounded accessible progress instead of unboun
 });
 
 test("multi-chat controls explain keyboard multi-selection and include touch-friendly actions", () => {
-  assert.ok(html.includes("Ctrl+click"));
-  assert.ok(html.includes("Cmd+click"));
+  assert.ok(html.includes("Previous/Next"));
+  assert.ok(html.includes("one conversation card at a time"));
   assert.ok(html.includes('id="selectParallelTabsBtn"'));
   assert.ok(html.includes('id="clearParallelTabsBtn"'));
   const css = fs.readFileSync(path.join(root, "public", "style.css"), "utf8");

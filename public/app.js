@@ -468,7 +468,7 @@ function renderParallelTabCard() {
   $("parallelCardPosition").textContent = "Conversation " + (parallelCardIndex + 1) + " of " + tabs.length;
   previous.disabled = parallelCardIndex === 0;
   next.disabled = parallelCardIndex === tabs.length - 1;
-  $("toggleParallelTabCard").addEventListener("click", () => {
+  host.querySelector("#toggleParallelTabCard").addEventListener("click", () => {
     if (!option) return;
     if (selected) option.selected = false;
     else {

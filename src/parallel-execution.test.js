@@ -59,7 +59,7 @@ test("assigns exactly one distinct pending prompt to each selected conversation 
   assert.deepEqual(run.workers.map(worker => worker.itemIds), [["prompt-1"], ["prompt-2"], ["prompt-3"]]);
   assert.equal(new Set(run.workers.flatMap(worker => worker.itemIds)).size, 3);
   assert.equal(run.promptCount, 3);
-  assert.deepEqual(prompts.slice(3).map(item => item.status), ["pending", "pending", "pending"]);
+  assert.deepEqual(prompts.slice(3).map(item => item.status), ["pending", "pending", "pending", "pending"]);
 });
 test("skips already completed items and refuses failed, active or specialized tasks", () => {
   const prompts = queue(3); prompts[0].status = "completed";

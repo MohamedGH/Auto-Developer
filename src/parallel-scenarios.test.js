@@ -47,7 +47,8 @@ test("Scenario 1: a complete queue is distributed once and finishes with exact g
     worker.status = "completed";
   }
   transitionParallelRun(run, "completed");
-  assert.deepEqual(getParallelRunProgress(run, queue), { total: 11, completed: 11, failed: 0 });
+  assert.deepEqual(getParallelRunProgress(run, queue), { total: 3, completed: 3, failed: 0 });
+  assert.equal(queue.filter(item => item.status === "pending").length, 8, "Prompts beyond the one-per-tab limit must remain pending.");
   assert.equal(getParallelRunIntegrity(run, queue).valid, true);
   assert.equal(run.status, "completed");
 });
@@ -69,7 +70,7 @@ test("Scenario 2: one worker can fail without altering another worker's complete
   transitionParallelRun(run, "error");
   assert.equal(completedItem.response, "Response preserved");
   assert.equal(failedItem.error, "Composer unavailable");
-  assert.deepEqual(getParallelRunProgress(run, queue), { total: 6, completed: 1, failed: 1 });
+  assert.deepEqual(getParallelRunProgress(run, queue), { total: 3, completed: 1, failed: 1 });
 });
 
 test("Scenario 3: pause and resume keep all worker assignments intact", () => {
@@ -110,7 +111,8 @@ test("Scenario 5: server restart preserves the exact submitted checkpoint for re
   const run = createParallelRun({ queue, tabs: makeTabs(2), runId: "scenario-restart" });
   transitionParallelRun(run, "running");
   run.workers.forEach(worker => { worker.status = "running"; });
-  const [preparedId, submittedId] = run.workers[0].itemIds;
+  const preparedId = run.workers[0].itemIds[0];
+  const submittedId = run.workers[1].itemIds[0];
   const prepared = queue.find(item => item.id === preparedId);
   const submitted = queue.find(item => item.id === submittedId);
   prepared.status = "running";
