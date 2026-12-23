@@ -310,3 +310,40 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
   .parallel-actions button{width:100%;margin:0}
   .parallel-actions #startParallelBtn,.parallel-actions #resumeParallelBtn{grid-column:1/-1}
 }
+
+
+/* Visible browser discovery and tab-connection progress */
+.browser-connection-progress{margin-top:16px;padding:14px;border:1px solid #354766;border-radius:12px;background:#0d1729;display:grid;gap:12px}
+.browser-progress-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.browser-progress-heading>div{display:grid;gap:4px;min-width:0}
+.browser-progress-heading strong{font-size:13px;color:#e5edff}
+.browser-progress-heading span:not(.browser-progress-percent){font-size:11px;color:#aab8d2;line-height:1.45}
+.browser-progress-percent{font-size:12px;font-weight:800;color:#b9c6ff;font-variant-numeric:tabular-nums}
+.browser-progress-track{height:8px;background:#26344d;border-radius:20px;overflow:hidden}
+.browser-progress-track span{display:block;width:0;height:100%;border-radius:inherit;background:linear-gradient(90deg,#7185ff,#42d6a0);transition:width .25s ease}
+.browser-progress-steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.browser-progress-steps li{min-width:0;display:grid;grid-template-columns:26px minmax(0,1fr);column-gap:8px;row-gap:4px;padding:10px;border:1px solid #34445f;border-radius:9px;background:#121e33}
+.browser-step-icon{grid-row:span 2;width:25px;height:25px;display:grid;place-items:center;border-radius:50%;background:#293750;color:#c5d0e5;font-size:11px;font-weight:800}
+.browser-progress-steps li>div{min-width:0;display:grid;gap:4px}
+.browser-progress-steps li strong{font-size:10px;line-height:1.35;color:#dce6fa}
+.browser-progress-steps li small{font-size:10px;line-height:1.4;color:#9eacc5;overflow-wrap:anywhere}
+.browser-step-state{grid-column:2;font-size:9px;color:#9eacc5;text-transform:uppercase;letter-spacing:.04em}
+.browser-progress-steps li.running{border-color:#7d8fff;background:#1a2744}
+.browser-progress-steps li.running .browser-step-icon{background:#6478ed;color:white;animation:browser-step-pulse 1.2s ease-in-out infinite}
+.browser-progress-steps li.success{border-color:#286b58}
+.browser-progress-steps li.success .browser-step-icon{background:#1e765b;color:#e1fff4}
+.browser-progress-steps li.error{border-color:#8b414b;background:#2b1b2b}
+.browser-progress-steps li.error .browser-step-icon{background:#a83f4d;color:white}
+.browser-progress-steps li.skipped{opacity:.55}
+.browser-detected-tab-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.browser-detected-tab{display:flex;align-items:center;gap:9px;min-width:0;padding:9px 10px;border:1px solid #34445f;border-radius:8px;background:#111d31}
+.browser-detected-tab.selected{border-color:#8293ff;background:#1b2948}
+.browser-tab-number{flex:none;width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:#293750;color:#dce6fa;font-size:10px;font-weight:800}
+.browser-tab-copy{min-width:0;display:grid;gap:3px;flex:1}
+.browser-tab-copy strong{font-size:10px;color:#dce6fa;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.browser-tab-copy small{font-size:9px;color:#9eacc5;overflow-wrap:anywhere;line-height:1.35}
+.browser-tab-status{flex:none;font-size:9px;color:#9eafff}
+.browser-tabs-empty{margin:0;color:#9eacc5;font-size:10px}
+@keyframes browser-step-pulse{50%{box-shadow:0 0 0 5px #7185ff22}}
+@media(max-width:850px){.browser-progress-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:520px){.browser-progress-steps,.browser-detected-tab-cards{grid-template-columns:1fr}.browser-progress-heading{align-items:center}}
