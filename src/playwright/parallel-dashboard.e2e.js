@@ -222,3 +222,35 @@ test("real-server scenario 7: application state survives a real server restart i
   assert.deepEqual(afterRestart.queue.map(item => item.text), before.queue.map(item => item.text));
   assert.notEqual(afterRestart.sessionToken, oldToken, "A restarted server must issue a new local session token.");
 });
+
+
+test("primary dashboard workflows are single-open accordion cards with an icon on every closed card", async () => {
+  const cards = dashboardPage.locator("main > details.dashboard-card");
+  await dashboardPage.waitForFunction(() => document.querySelectorAll("main > details.dashboard-card").length === 10);
+  assert.equal(await cards.count(), 10, "Every top-level workflow section must be a card.");
+  assert.equal(await cards.evaluateAll(items => items.filter(item => item.open).length), 1,
+    "Only one workflow card may be open on initial load.");
+
+  const connect = dashboardPage.locator('details[data-dashboard-card="connect-chatgpt"]');
+  const multiChat = dashboardPage.locator('details[data-dashboard-card="parallelExecutionPanel"]');
+  const existingBrowser = dashboardPage.locator('details[data-dashboard-card="browser-attach"]');
+  assert.equal(await connect.getAttribute("open"), "");
+  assert.equal(await cards.locator(".dashboard-card-icon").count(), 10);
+  assert.equal(await multiChat.locator(".dashboard-card-content").isVisible(), false);
+
+  await multiChat.locator("summary").click();
+  await dashboardPage.waitForFunction(() =>
+    document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === true
+  );
+  assert.equal(await cards.evaluateAll(items => items.filter(item => item.open).length), 1);
+  assert.equal(await connect.locator(".dashboard-card-content").isVisible(), false);
+  assert.equal(await multiChat.locator(".dashboard-card-content").isVisible(), true);
+
+  await existingBrowser.locator("summary").focus();
+  await existingBrowser.locator("summary").press("Space");
+  await dashboardPage.waitForFunction(() =>
+    document.querySelector('details[data-dashboard-card="browser-attach"]')?.open === true
+  );
+  assert.equal(await cards.evaluateAll(items => items.filter(item => item.open).length), 1);
+  assert.equal(await multiChat.locator(".dashboard-card-content").isVisible(), false);
+});

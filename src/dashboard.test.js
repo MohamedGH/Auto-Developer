@@ -338,3 +338,16 @@ test("parallel retry route never references the removed parallelWorker variable 
   assert.ok(retryRoute.includes("parallelWorkerId });"));
   assert.equal(retryRoute.includes("parallelWorker && parallelWorker.id"), false);
 });
+
+
+test("primary workflows render as accessible one-at-a-time dashboard cards with closed-state icons", () => {
+  const sections = Array.from(html.matchAll(/<section\\b[^>]*class="[^"]*(?:panel|grid)[^"]*"[^>]*>/g));
+  assert.equal(sections.length, 10, "All ten top-level workflow sections should become cards.");
+  assert.ok(app.includes("function initializeDashboardCards()"));
+  assert.ok(app.includes('card.addEventListener("toggle"'));
+  assert.ok(app.includes("other.open = false"));
+  assert.ok(app.includes('icon.className = "dashboard-card-icon"'));
+  assert.ok(app.includes('caret.className = "dashboard-card-caret"'));
+  assert.ok(css.includes(".dashboard-card-summary:focus-visible"));
+  assert.ok(css.includes(".dashboard-card[open]>.dashboard-card-summary .dashboard-card-caret"));
+});

@@ -32,6 +32,129 @@ function escapeHtml(value) {
   }[character]));
 }
 
+function initializeDashboardCards() {
+  const main = document.querySelector("main");
+  if (!main) return;
+
+  const sources = Array.from(main.children).filter(node =>
+    node.tagName === "SECTION" && (node.classList.contains("panel") || node.classList.contains("grid"))
+  );
+  const icons = {
+    "connect-chatgpt": "🔌",
+    "browser-attach": "🌐",
+    parallelExecutionPanel: "💬",
+    featureManagerPanel: "🛠️",
+    "analysis-panel": "🔎",
+    "prompt-workspace": "📝",
+    "queue-panel": "☷",
+    fixPipelinePanel: "🧩",
+    "chatgpt-debug-panel": "⚙️",
+    "execution-history": "🕘"
+  };
+  const cards = [];
+
+  sources.forEach((source, index) => {
+    const isGrid = source.classList.contains("grid");
+    const key = source.id ||
+      (source.classList.contains("setup-strip") ? "connect-chatgpt" :
+      source.classList.contains("browser-attach-panel") ? "browser-attach" :
+      source.classList.contains("analysis-panel") ? "analysis-panel" :
+      source.classList.contains("queue-panel") ? "queue-panel" :
+      source.classList.contains("chatgpt-debug-panel") ? "chatgpt-debug-panel" :
+      isGrid ? "prompt-workspace" : "execution-history");
+
+    const card = document.createElement("details");
+    card.className = (isGrid ? "panel dashboard-card dashboard-grid-card" : source.className + " dashboard-card");
+    card.dataset.dashboardCard = key;
+    if (source.id) card.id = source.id;
+    if (source.hidden) card.hidden = true;
+    card.open = index === 0;
+
+    const summary = document.createElement("summary");
+    summary.className = "dashboard-card-summary";
+
+    const icon = document.createElement("span");
+    icon.className = "dashboard-card-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = icons[key] || "▣";
+
+    const heading = document.createElement("div");
+    heading.className = "dashboard-card-heading";
+
+    const body = document.createElement("div");
+    body.className = isGrid
+      ? "dashboard-card-content dashboard-card-grid-content grid"
+      : "dashboard-card-content";
+
+    if (isGrid) {
+      const eyebrow = document.createElement("div");
+      eyebrow.className = "eyebrow";
+      eyebrow.textContent = "AUTOMATION WORKSPACE";
+      const title = document.createElement("h2");
+      title.textContent = "Prompt queue & live overview";
+      const description = document.createElement("p");
+      description.textContent = "Prepare instructions, control the run and monitor progress.";
+      heading.append(eyebrow, title, description);
+      while (source.firstChild) body.append(source.firstChild);
+    } else {
+      const setupCopy = source.querySelector(":scope > .setup-copy");
+      const sectionHead = source.querySelector(":scope > .section-head");
+      const titleNode = setupCopy || (sectionHead && sectionHead.firstElementChild);
+      if (titleNode) {
+        heading.append(titleNode.cloneNode(true));
+      } else {
+        const title = document.createElement("h2");
+        title.textContent = "Dashboard section " + (index + 1);
+        heading.append(title);
+      }
+
+      if (sectionHead) {
+        const badge = Array.from(sectionHead.children).find(node => node.classList.contains("analysis-badge"));
+        if (badge) {
+          const badgeClone = badge.cloneNode(true);
+          badgeClone.classList.add("dashboard-card-badge");
+          summary.append(icon, heading, badgeClone);
+        } else {
+          summary.append(icon, heading);
+        }
+
+        const actions = Array.from(sectionHead.children).filter(node => node !== titleNode && node !== badge);
+        if (actions.length) {
+          const actionRow = document.createElement("div");
+          actionRow.className = "dashboard-card-header-actions";
+          actions.forEach(node => actionRow.append(node));
+          body.append(actionRow);
+        }
+        sectionHead.remove();
+      } else {
+        summary.append(icon, heading);
+      }
+
+      if (setupCopy) setupCopy.remove();
+      while (source.firstChild) body.append(source.firstChild);
+    }
+
+    if (isGrid) summary.append(icon, heading);
+    const caret = document.createElement("span");
+    caret.className = "dashboard-card-caret";
+    caret.setAttribute("aria-hidden", "true");
+    caret.textContent = "›";
+    summary.append(caret);
+
+    card.append(summary, body);
+    source.replaceWith(card);
+    card.addEventListener("toggle", () => {
+      if (!card.open) return;
+      cards.forEach(other => {
+        if (other !== card) other.open = false;
+      });
+    });
+    cards.push(card);
+  });
+}
+
+initializeDashboardCards();
+
 async function ensureSessionToken() {
   if (sessionToken) return;
   const controller = new AbortController();
