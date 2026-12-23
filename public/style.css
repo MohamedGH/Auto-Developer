@@ -403,3 +403,82 @@ button:focus-visible, select:focus-visible, input:focus-visible, textarea:focus-
 @keyframes browser-step-pulse{50%{box-shadow:0 0 0 5px #7185ff22}}
 @media(max-width:850px){.browser-progress-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:520px){.browser-progress-steps,.browser-detected-tab-cards{grid-template-columns:1fr}.browser-progress-heading{align-items:center}}
+
+
+/* Dashboard UX polish: readable hierarchy, predictable focus and touch-friendly controls */
+:root {
+  --surface-raised: #18243a;
+  --surface-hover: #1d2b45;
+  --focus-ring: #a9b7ff;
+}
+html { scroll-behavior: smooth; }
+body { min-width: 320px; }
+.topbar { max-width: 1440px; padding-top: 28px; }
+main { max-width: 1440px; }
+.panel { border-color: #2d3d5a; box-shadow: 0 12px 30px #03081624; }
+.dashboard-card { border-radius: 15px; }
+.dashboard-card + .dashboard-card { margin-top: 12px; }
+.dashboard-card-summary { min-height: 82px; padding-top: 16px; padding-bottom: 16px; }
+.dashboard-card-summary:hover { background: var(--surface-hover); }
+.dashboard-card[open] > .dashboard-card-summary { background: linear-gradient(100deg,#1d2c49,#17243b); }
+.dashboard-card-icon { width: 42px; height: 42px; border-color: #566b96; background: #223451; box-shadow: 0 4px 12px #050b1838; }
+.dashboard-card-heading h2 { font-size: 16px; letter-spacing: .01em; }
+.dashboard-card-heading p { max-width: 78ch; font-size: 12px; }
+.dashboard-card-caret { width: 34px; height: 34px; }
+.dashboard-card-content { padding: 22px; }
+button, input, select, textarea { font: inherit; }
+button { min-height: 40px; border-radius: 9px; transition: background .16s ease, border-color .16s ease, transform .16s ease, box-shadow .16s ease; }
+button:not(:disabled):hover { filter: brightness(1.09); }
+button:not(:disabled):active { transform: translateY(1px); }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+input, select, textarea { min-height: 40px; border-color: #405273; }
+textarea { min-height: 110px; }
+label { line-height: 1.55; }
+label > input, label > select, label > textarea { margin-top: 6px; }
+.section-head { gap: 16px; }
+.section-head p { max-width: 82ch; line-height: 1.55; }
+.status-pill { min-height: 30px; display: inline-flex; align-items: center; justify-content: center; }
+.browser-connection-progress, .parallel-tab-card { box-shadow: 0 12px 28px #050a142e; }
+.browser-progress-steps li { min-height: 92px; }
+.browser-progress-steps li strong { font-size: 11px; }
+.browser-progress-steps li small { font-size: 11px; }
+.browser-step-state { font-size: 10px; }
+.parallel-card-toolbar button { min-width: 44px; min-height: 44px; }
+.parallel-card-toolbar span { font-size: 12px; }
+.parallel-tab-card { padding: 22px; }
+.parallel-tab-card-title strong { font-size: 16px; }
+.parallel-tab-card-title small, .parallel-tab-card-prompt { font-size: 12px; }
+.parallel-tab-card-prompt { max-height: 150px; }
+.parallel-selection-toolbar button { min-height: 42px; }
+.parallel-selected-count { font-size: 12px; }
+.parallel-feedback, .parallel-distribution-preview { line-height: 1.55; }
+.empty-state { padding: 20px; line-height: 1.6; }
+.history-item, .browser-detected-tab { border-color: #405273; }
+.history-item p { font-size: 12px; line-height: 1.55; }
+code { overflow-wrap: anywhere; }
+@media (max-width: 850px) {
+  .topbar { padding-top: 22px; }
+  .dashboard-card-content { padding: 18px; }
+}
+@media (max-width: 650px) {
+  .dashboard-card-summary { min-height: 76px; padding-left: 58px; padding-right: 12px; gap: 9px; }
+  .dashboard-card-icon { left: 12px; width: 38px; height: 38px; }
+  .dashboard-card-heading h2 { font-size: 15px; }
+  .dashboard-card-heading p { font-size: 11px; }
+  .dashboard-card-caret { width: 30px; height: 30px; }
+  .dashboard-card-content { padding: 14px; }
+  .browser-progress-steps li { min-height: auto; }
+  .parallel-card-toolbar { gap: 8px; }
+  .parallel-card-toolbar span { min-width: 0; flex: 1; }
+  .parallel-tab-card { padding: 15px; }
+  .section-head { align-items: flex-start; }
+  .section-actions { width: 100%; flex-wrap: wrap; }
+  .section-actions button { flex: 1 1 auto; }
+}
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
