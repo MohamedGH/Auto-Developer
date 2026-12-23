@@ -202,6 +202,10 @@ test("real-server scenario 6: the dashboard UI saves a queue through the real AP
     document.querySelector("#browserTabSelect")?.textContent.includes("No ChatGPT tabs found") &&
     document.querySelector("#notice")?.textContent.includes("No ChatGPT tab was detected")
   );
+  assert.equal(await dashboardPage.locator("#browserProgressSteps [data-step=discover]").getAttribute("class"), "success");
+  assert.equal(await dashboardPage.locator("#browserProgressSteps [data-step=review]").getAttribute("class"), "error");
+  assert.equal(await dashboardPage.locator("#browserProgressPercent").textContent(), "25%");
+  assert.match(await dashboardPage.locator("#browserProgressTitle").textContent(), /No ChatGPT tabs found/);
   assert.equal(await dashboardPage.locator("#parallelTabsSelect").isDisabled(), true);
   assert.equal(await dashboardPage.locator("#startParallelBtn").isDisabled(), true);
 });
