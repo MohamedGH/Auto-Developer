@@ -178,7 +178,7 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
   assert.ok(html.includes('<script src="/parallel-ui.js?v=parallel-ux-1"></script>'));
-  assert.ok(html.includes('<script src="/app.js?v=parallel-ux-1"></script>'));
+  assert.ok(html.includes('<script src="/app.js?v=dashboard-cards-1"></script>'));
 });
 
 
@@ -341,7 +341,7 @@ test("parallel retry route never references the removed parallelWorker variable 
 
 
 test("primary workflows render as accessible one-at-a-time dashboard cards with closed-state icons", () => {
-  const sections = Array.from(html.matchAll(/<section\\b[^>]*class="[^"]*(?:panel|grid)[^"]*"[^>]*>/g));
+  const sections = Array.from(html.matchAll(/<section[^>]*class="[^"]*(?:panel|grid)[^"]*"[^>]*>/g));
   assert.equal(sections.length, 10, "All ten top-level workflow sections should become cards.");
   assert.ok(app.includes("function initializeDashboardCards()"));
   assert.ok(app.includes('card.addEventListener("toggle"'));
