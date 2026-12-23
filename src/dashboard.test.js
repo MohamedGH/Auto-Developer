@@ -341,6 +341,7 @@ test("parallel retry route never references the removed parallelWorker variable 
 
 
 test("primary workflows render as accessible one-at-a-time dashboard cards with closed-state icons", () => {
+  const css = fs.readFileSync(path.join(root, "public", "style.css"), "utf8");
   const sections = Array.from(html.matchAll(/<section[^>]*class="[^"]*(?:panel|grid)[^"]*"[^>]*>/g));
   assert.equal(sections.length, 10, "All ten top-level workflow sections should become cards.");
   assert.ok(app.includes("function initializeDashboardCards()"));
