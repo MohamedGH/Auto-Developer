@@ -4,6 +4,12 @@ let lastState = null;
 let historyBusy = false;
 let stateRefreshBusy = false;
 let detectedChatTabs = [];
+let browserFlow = {
+  discover: { status: "pending", message: "Waiting to scan Chrome / Edge." },
+  review: { status: "pending", message: "Waiting for tab discovery." },
+  connect: { status: "pending", message: "Waiting for a selection." },
+  verify: { status: "pending", message: "Check the page and prompt composer." }
+};
 let parallelSelectionInitialized = false;
 let parallelActionBusy = false;
 
@@ -376,6 +382,56 @@ function rememberedTabIndex(tabs) {
   }
 }
 
+const browserFlowOrder = ["discover", "review", "connect", "verify"];
+const browserFlowLabels = {
+  pending: "Waiting", running: "In progress", success: "Done", error: "Failed", skipped: "Skipped"
+};
+function updateBrowserFlow(step, status, message, title) {
+  if (step && browserFlow[step]) browserFlow[step] = { status, message: message || "" };
+  const completed = browserFlowOrder.filter(key => browserFlow[key].status === "success").length;
+  const active = browserFlowOrder.find(key => browserFlow[key].status === "running");
+  const failed = browserFlowOrder.find(key => browserFlow[key].status === "error");
+  const percent = Math.round(completed / browserFlowOrder.length * 100);
+  const titleNode = $("browserProgressTitle");
+  if (!titleNode) return;
+  titleNode.textContent = title || (failed ? "Browser connection needs attention" :
+    active ? "Working: " + ({ discover: "finding browser tabs", review: "reviewing ChatGPT tabs", connect: "connecting selected tab", verify: "verifying ChatGPT" }[active]) :
+    completed === browserFlowOrder.length ? "ChatGPT tab connected and verified" :
+    completed ? "Browser setup in progress" : "Browser connection not started");
+  $("browserProgressMessage").textContent = failed
+    ? browserFlow[failed].message
+    : active ? browserFlow[active].message
+    : browserFlow.verify.status === "success" ? browserFlow.verify.message
+    : browserFlow.review.message;
+  $("browserProgressPercent").textContent = percent + "%";
+  $("browserProgressFill").style.width = percent + "%";
+  $("browserProgressBar").setAttribute("aria-valuenow", String(percent));
+  $("browserProgressSteps").querySelectorAll("[data-step]").forEach(node => {
+    const key = node.dataset.step;
+    const state = browserFlow[key];
+    node.className = state.status;
+    node.querySelector(".browser-step-icon").textContent =
+      state.status === "success" ? "✓" : state.status === "error" ? "!" : browserFlowOrder.indexOf(key) + 1;
+    node.querySelector("small").textContent = state.message;
+    node.querySelector(".browser-step-state").textContent = browserFlowLabels[state.status];
+  });
+}
+function renderDetectedBrowserTabs(tabs) {
+  const host = $("browserDetectedTabCards");
+  if (!host) return;
+  if (!tabs.length) {
+    host.innerHTML = '<p class="browser-tabs-empty">No ChatGPT conversations found in the detected browser tabs.</p>';
+    return;
+  }
+  host.innerHTML = tabs.map((tab, index) => {
+    const key = tab.contextIndex + ":" + tab.pageIndex;
+    const selected = $("browserTabSelect").value === key;
+    return '<article class="browser-detected-tab' + (selected ? ' selected' : '') + '">' +
+      '<span class="browser-tab-number">' + (index + 1) + '</span><div class="browser-tab-copy"><strong>' +
+      escapeHtml(tab.title || "ChatGPT conversation") + '</strong><small>' + escapeHtml(tab.url || "") +
+      '</small></div><span class="browser-tab-status">' + (selected ? "Selected" : "Detected") + '</span></article>';
+  }).join("");
+}
 function populateChatGptTabs(tabs, options = {}) {
   const select = $("browserTabSelect");
   const parallelSelect = $("parallelTabsSelect");
@@ -386,6 +442,7 @@ function populateChatGptTabs(tabs, options = {}) {
   const preservePreviousSelection = parallelSelectionInitialized;
   const chatTabs = (Array.isArray(tabs) ? tabs : []).filter(isChatGptTab);
   detectedChatTabs = chatTabs;
+  renderDetectedBrowserTabs(chatTabs);
   select.innerHTML = "";
   parallelSelect.innerHTML = "";
   if (!chatTabs.length) {
@@ -397,6 +454,7 @@ function populateChatGptTabs(tabs, options = {}) {
     $("connectBrowserTabBtn").disabled = true;
     setNotice("No ChatGPT tab was detected. Open a conversation on chatgpt.com and run detection again.", "warning");
     updateParallelSelectionFeedback();
+    updateBrowserFlow("review", "error", "Browser scan completed, but no ChatGPT conversation tabs were found.", "No ChatGPT tabs found");
     return 0;
   }
   const selectedKeys = window.AutoDeveloperParallelUI.selectParallelTabKeys(
@@ -423,6 +481,8 @@ function populateChatGptTabs(tabs, options = {}) {
   }
   select.disabled = false;
   $("connectBrowserTabBtn").disabled = false;
+  renderDetectedBrowserTabs(chatTabs);
+  updateBrowserFlow("review", "success", chatTabs.length + " ChatGPT tab(s) found. Select the conversation to connect.");
   updateParallelSelectionFeedback();
   return chatTabs.length;
 }
@@ -1013,6 +1073,13 @@ $("connectExtensionBtn").addEventListener("click", async () => {
 });
 
 $("findBrowserTabsBtn").addEventListener("click", async () => {
+  browserFlow = {
+    discover: { status: "running", message: "Connecting to the browser debugging endpoint and reading open pages." },
+    review: { status: "pending", message: "Waiting for the browser scan." },
+    connect: { status: "pending", message: "Choose a detected ChatGPT conversation." },
+    verify: { status: "pending", message: "The selected page will be checked before use." }
+  };
+  updateBrowserFlow("discover", "running");
   const endpoint = $("cdpEndpoint").value.trim();
   $("findBrowserTabsBtn").disabled = true;
   $("browserTabSelect").disabled = true;
@@ -1020,9 +1087,12 @@ $("findBrowserTabsBtn").addEventListener("click", async () => {
   $("browserTabSelect").innerHTML = '<option value="">Searching for browser tabs…</option>';
   try {
     const result = await api("/api/browser/tabs", { endpoint });
+    updateBrowserFlow("discover", "success", (result.tabs || []).length + " browser tab(s) read from the selected Chrome / Edge instance.");
     const chatCount = populateChatGptTabs(result.tabs);
     if (chatCount) setNotice(chatCount + " ChatGPT tab(s) detected. The last selected conversation is restored when available.", "success");
   } catch (error) {
+    updateBrowserFlow("discover", "error", error.message, "Could not scan browser tabs");
+    updateBrowserFlow("review", "skipped", "Tab review skipped because the browser scan failed.");
     $("browserTabSelect").innerHTML = '<option value="">Could not find tabs</option>';
     setNotice(error.message, "error");
   } finally {
@@ -1030,10 +1100,23 @@ $("findBrowserTabsBtn").addEventListener("click", async () => {
   }
 });
 
+$("browserTabSelect").addEventListener("change", () => {
+  const selection = $("browserTabSelect").value;
+  const [contextIndex, pageIndex] = selection ? selection.split(":").map(Number) : [-1, -1];
+  const tab = detectedChatTabs.find(item => item.contextIndex === contextIndex && item.pageIndex === pageIndex);
+  renderDetectedBrowserTabs(detectedChatTabs);
+  if (tab) updateBrowserFlow("connect", "pending", "Selected: " + (tab.title || tab.url) + ". Ready to connect this tab.");
+});
+
 $("connectBrowserTabBtn").addEventListener("click", async () => {
   const selection = $("browserTabSelect").value;
   if (!selection) return;
   const [contextIndex, pageIndex] = selection.split(":").map(Number);
+  const selectedTab = detectedChatTabs.find(tab => tab.contextIndex === contextIndex && tab.pageIndex === pageIndex);
+  browserFlow.connect = { status: "running", message: "Attaching to " + (selectedTab && (selectedTab.title || selectedTab.url) || "the selected tab") + "." };
+  browserFlow.verify = { status: "running", message: "Checking the secure ChatGPT page and waiting for the prompt composer." };
+  updateBrowserFlow("connect", "running");
+  updateBrowserFlow("verify", "running");
   $("connectBrowserTabBtn").disabled = true;
   try {
     const useExtension = lastState && lastState.browserMode === "extension" && lastState.browserStatus === "selecting";
@@ -1045,8 +1128,13 @@ $("connectBrowserTabBtn").addEventListener("click", async () => {
       pageIndex
     });
     render(result);
+    updateBrowserFlow("connect", "success", "Connected to the selected browser tab.");
+    updateBrowserFlow("verify", "success", "Verified " + (result.lastBrowserTab && result.lastBrowserTab.url || selectedTab && selectedTab.url || "the selected ChatGPT page") + ". The ChatGPT prompt composer is ready.");
+    renderDetectedBrowserTabs(detectedChatTabs);
     setNotice("Connected to the selected ChatGPT tab. Auto Developer will use this conversation; disconnecting will not close Chrome or Edge.", "success");
   } catch (error) {
+    updateBrowserFlow("connect", "error", error.message);
+    updateBrowserFlow("verify", "error", "ChatGPT verification did not complete. Check the selected tab and try again.");
     setNotice(error.message, "error");
     refreshState();
   } finally {
