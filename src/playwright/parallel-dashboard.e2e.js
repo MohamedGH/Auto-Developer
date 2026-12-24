@@ -260,7 +260,7 @@ test("primary dashboard workflows are single-open accordion cards with an icon o
     "The icon must sit to the left of the card heading.");
   assert.equal(await multiChat.locator(".dashboard-card-content").isVisible(), false);
 
-  await multiChat.locator("summary").click();
+  await multiChat.locator(":scope > summary").click();
   await dashboardPage.waitForFunction(() => {
     const allCards = Array.from(document.querySelectorAll("main > details.dashboard-card"));
     return document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === true &&
@@ -289,7 +289,7 @@ test("Multi-Tab Execution tutorial explains the workflow and navigates to its pr
   const multiChat = dashboardPage.locator('details[data-dashboard-card="parallelExecutionPanel"]');
   const browserCard = dashboardPage.locator('details[data-dashboard-card="browser-attach"]');
   const promptCard = dashboardPage.locator('details[data-dashboard-card="prompt-workspace"]');
-  await multiChat.locator("summary").click();
+  await multiChat.locator(":scope > summary").click();
   await dashboardPage.waitForFunction(() => document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === true);
 
   const tutorial = multiChat.locator("#parallelExecutionTutorial");
@@ -306,7 +306,7 @@ test("Multi-Tab Execution tutorial explains the workflow and navigates to its pr
   );
   assert.equal(await browserCard.locator(".dashboard-card-content").isVisible(), true);
 
-  await multiChat.locator("summary").click();
+  await multiChat.locator(":scope > summary").click();
   await dashboardPage.waitForFunction(() => document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === true);
   await tutorial.locator('[data-open-dashboard-card="prompt-workspace"]').click();
   await dashboardPage.waitForFunction(() =>
