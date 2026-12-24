@@ -329,6 +329,32 @@ test("multi-chat controls explain keyboard multi-selection and include touch-fri
 });
 
 
+test("Multi-Tab Execution has a complete, actionable six-step in-card tutorial", () => {
+  const css = fs.readFileSync(path.join(root, "public", "style.css"), "utf8");
+  const tutorialStart = html.indexOf('<details id="parallelExecutionTutorial"');
+  const tutorialEnd = html.indexOf("</details>", tutorialStart);
+  assert.ok(tutorialStart >= 0 && tutorialEnd > tutorialStart, "The Multi-Tab tutorial must be present in its process card.");
+  const tutorial = html.slice(tutorialStart, tutorialEnd);
+  assert.equal((tutorial.match(/class="process-tutorial-step-number"/g) || []).length, 6);
+  for (const phrase of [
+    "Prepare separate ChatGPT conversations",
+    "Connect the browser",
+    "Load one general prompt per conversation",
+    "Choose the conversations for this run",
+    "Check the prompt assignment before starting",
+    "Start, monitor and recover safely",
+    "data-open-dashboard-card=\"browser-attach\"",
+    "data-open-dashboard-card=\"prompt-workspace\"",
+    "exactly one distinct prompt",
+    "prompts left pending"
+  ]) assert.ok(tutorial.includes(phrase), "Missing tutorial guidance: " + phrase);
+  assert.ok(app.includes("function initializeDashboardTutorialNavigation()"));
+  assert.ok(app.includes('document.querySelectorAll("[data-open-dashboard-card]")'));
+  assert.ok(app.includes('target.scrollIntoView({ behavior: "smooth", block: "start" })'));
+  assert.ok(css.includes(".process-tutorial-steps{display:grid"));
+  assert.ok(css.includes("@media(max-width:720px){.process-tutorial-steps{grid-template-columns:1fr}}"));
+});
+
 test("parallel retry route never references the removed parallelWorker variable after resetting a command", () => {
   const server = fs.readFileSync(path.join(root, "src", "server.js"), "utf8");
   const routeStart = server.indexOf('app.post("/api/retry"');

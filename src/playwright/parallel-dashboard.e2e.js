@@ -280,3 +280,38 @@ test("primary dashboard workflows are single-open accordion cards with an icon o
   assert.equal(await cards.evaluateAll(items => items.filter(item => item.open).length), 1);
   assert.equal(await multiChat.locator(".dashboard-card-content").isVisible(), false);
 });
+
+
+test("Multi-Tab Execution tutorial explains the workflow and navigates to its prerequisite cards", async () => {
+  await dashboardPage.reload({ waitUntil: "domcontentloaded" });
+  await dashboardPage.waitForFunction(() => document.querySelector("#status")?.textContent === "IDLE");
+
+  const multiChat = dashboardPage.locator('details[data-dashboard-card="parallelExecutionPanel"]');
+  const browserCard = dashboardPage.locator('details[data-dashboard-card="browser-attach"]');
+  const promptCard = dashboardPage.locator('details[data-dashboard-card="prompt-workspace"]');
+  await multiChat.locator("summary").click();
+  await dashboardPage.waitForFunction(() => document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === true);
+
+  const tutorial = multiChat.locator("#parallelExecutionTutorial");
+  assert.equal(await tutorial.isVisible(), true);
+  assert.equal(await tutorial.locator(".process-tutorial-steps > li").count(), 6);
+  assert.match(await tutorial.textContent(), /2–8 ChatGPT conversation tabs/);
+  assert.match(await tutorial.textContent(), /one distinct prompt/);
+  assert.match(await tutorial.textContent(), /Feature Development or Fix Pipeline/);
+
+  await tutorial.locator('[data-open-dashboard-card="browser-attach"]').click();
+  await dashboardPage.waitForFunction(() =>
+    document.querySelector('details[data-dashboard-card="browser-attach"]')?.open === true &&
+    document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === false
+  );
+  assert.equal(await browserCard.locator(".dashboard-card-content").isVisible(), true);
+
+  await multiChat.locator("summary").click();
+  await dashboardPage.waitForFunction(() => document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === true);
+  await tutorial.locator('[data-open-dashboard-card="prompt-workspace"]').click();
+  await dashboardPage.waitForFunction(() =>
+    document.querySelector('details[data-dashboard-card="prompt-workspace"]')?.open === true &&
+    document.querySelector('details[data-dashboard-card="parallelExecutionPanel"]')?.open === false
+  );
+  assert.equal(await promptCard.locator("#prompts").isVisible(), true);
+});

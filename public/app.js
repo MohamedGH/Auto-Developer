@@ -162,6 +162,23 @@ function initializeDashboardCards() {
 
 initializeDashboardCards();
 
+function initializeDashboardTutorialNavigation() {
+  document.querySelectorAll("[data-open-dashboard-card]").forEach(button => {
+    button.addEventListener("click", () => {
+      const key = button.getAttribute("data-open-dashboard-card");
+      const cards = Array.from(document.querySelectorAll("main > details.dashboard-card"));
+      const target = cards.find(card => card.dataset.dashboardCard === key);
+      if (!target) return;
+      cards.forEach(card => { card.open = card === target; });
+      const summary = target.querySelector(":scope > summary");
+      if (summary) summary.focus({ preventScroll: true });
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+  });
+}
+
+initializeDashboardTutorialNavigation();
+
 async function ensureSessionToken() {
   if (sessionToken) return;
   const controller = new AbortController();

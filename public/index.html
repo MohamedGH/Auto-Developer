@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b1020">
   <title>Auto Developer</title>
-  <link rel="stylesheet" href="/style.css?v=dashboard-ux-2026-12">
+  <link rel="stylesheet" href="/style.css?v=multi-tab-tutorial-1">
 </head>
 <body>
   <header class="topbar">
@@ -103,6 +103,65 @@
         </div>
         <span class="analysis-badge">2–8 chats</span>
       </div>
+      <details id="parallelExecutionTutorial" class="process-tutorial" open>
+        <summary class="process-tutorial-summary">
+          <span class="process-tutorial-icon" aria-hidden="true">?</span>
+          <span class="process-tutorial-summary-copy">
+            <strong>How to run Multi-Tab Execution</strong>
+            <small>Follow these six steps for a safe one-prompt-per-conversation run.</small>
+          </span>
+          <span class="process-tutorial-count">6 steps <span aria-hidden="true">⌄</span></span>
+        </summary>
+        <div class="process-tutorial-content">
+          <ol class="process-tutorial-steps">
+            <li>
+              <span class="process-tutorial-step-number">01</span>
+              <div class="process-tutorial-copy">
+                <strong>Prepare separate ChatGPT conversations</strong>
+                <p>Open 2–8 ChatGPT conversation tabs in the same Chrome or Edge browser. Sign in, and make sure every tab points to a different conversation. Duplicated tabs do not count as separate chats.</p>
+              </div>
+            </li>
+            <li>
+              <span class="process-tutorial-step-number">02</span>
+              <div class="process-tutorial-copy">
+                <strong>Connect the browser</strong>
+                <p>Use the Playwright Extension and approve its browser prompt, or find open tabs, select a ChatGPT conversation and connect it. Wait until the connection flow verifies the tab.</p>
+              </div>
+              <button class="secondary" type="button" data-open-dashboard-card="browser-attach">Open browser connection</button>
+            </li>
+            <li>
+              <span class="process-tutorial-step-number">03</span>
+              <div class="process-tutorial-copy">
+                <strong>Load one general prompt per conversation</strong>
+                <p>Enter at least two prompts in the Prompt queue. Separate each prompt with a line containing only <code>---</code>, then click <strong>Load queue</strong>. Multi-Tab Execution accepts general prompts, not Feature Development or Fix Pipeline tasks.</p>
+              </div>
+              <button class="secondary" type="button" data-open-dashboard-card="prompt-workspace">Open prompt queue</button>
+            </li>
+            <li>
+              <span class="process-tutorial-step-number">04</span>
+              <div class="process-tutorial-copy">
+                <strong>Choose the conversations for this run</strong>
+                <p>Use Previous/Next to review each detected conversation. Keep the first two selected or add conversations one by one. Select 2–8 unique chats, and make sure there is one pending prompt for every selected tab.</p>
+              </div>
+            </li>
+            <li>
+              <span class="process-tutorial-step-number">05</span>
+              <div class="process-tutorial-copy">
+                <strong>Check the prompt assignment before starting</strong>
+                <p>Review the prompt preview on each conversation card and the one-to-one distribution below. Prompts are assigned in queue order. Any extra prompts stay pending; the green readiness message confirms that the run can start.</p>
+              </div>
+            </li>
+            <li>
+              <span class="process-tutorial-step-number">06</span>
+              <div class="process-tutorial-copy">
+                <strong>Start, monitor and recover safely</strong>
+                <p>Click <strong>Start in parallel</strong> and follow each conversation's status. Use Pause, Resume paused chats or Stop when needed. For an interrupted run, use Resume interrupted or failed conversations. Review a failed prompt and reset it with <strong>Retry after manual check</strong> before resuming.</p>
+              </div>
+            </li>
+          </ol>
+          <p class="process-tutorial-note"><strong>Important:</strong> each selected conversation receives exactly one distinct prompt in this run. A new run is needed to process prompts left in the queue.</p>
+        </div>
+      </details>
       <select id="parallelTabsSelect" class="parallel-tabs-source" multiple size="6" disabled aria-label="Selected ChatGPT conversations"><option value="">Connect a browser or detect ChatGPT tabs first</option></select>
       <div class="parallel-card-toolbar">
         <button class="secondary" id="parallelCardPrev" type="button" disabled aria-label="Previous conversation">‹</button>
@@ -476,6 +535,6 @@
   </main>
 
   <script src="/parallel-ui.js?v=parallel-ux-1"></script>
-  <script src="/app.js?v=dashboard-cards-2"></script>
+  <script src="/app.js?v=multi-tab-tutorial-1"></script>
 </body>
 </html>
