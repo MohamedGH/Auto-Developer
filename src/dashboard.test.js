@@ -178,7 +178,7 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
   assert.ok(html.includes('<script src="/parallel-ui.js?v=parallel-ux-1"></script>'));
-  assert.ok(html.includes('<script src="/app.js?v=dashboard-cards-2"></script>'));
+  assert.ok(html.includes('<script src="/app.js?v=multi-tab-tutorial-1"></script>'));
 });
 
 
@@ -346,7 +346,7 @@ test("Multi-Tab Execution has a complete, actionable six-step in-card tutorial",
     "data-open-dashboard-card=\"browser-attach\"",
     "data-open-dashboard-card=\"prompt-workspace\"",
     "exactly one distinct prompt",
-    "prompts left pending"
+    "Any extra prompts stay pending"
   ]) assert.ok(tutorial.includes(phrase), "Missing tutorial guidance: " + phrase);
   assert.ok(app.includes("function initializeDashboardTutorialNavigation()"));
   assert.ok(app.includes('document.querySelectorAll("[data-open-dashboard-card]")'));
