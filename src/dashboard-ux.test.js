@@ -25,5 +25,5 @@ test("dashboard UX respects reduced-motion preferences", () => {
 });
 
 test("dashboard HTML requests the refreshed UX stylesheet", () => {
-  assert.match(html, /style\.css\?v=multi-tab-tutorial-1/);
+  assert.match(html, /style\.css\?v=workflow-quick-nav-1/);
 });

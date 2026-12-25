@@ -178,7 +178,7 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
   assert.ok(html.includes('<script src="/parallel-ui.js?v=parallel-ux-1"></script>'));
-  assert.ok(html.includes('<script src="/app.js?v=multi-tab-tutorial-1"></script>'));
+  assert.ok(html.includes('<script src="/app.js?v=workflow-quick-nav-1"></script>'));
 });
 
 
