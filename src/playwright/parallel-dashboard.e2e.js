@@ -351,12 +351,13 @@ test("dashboard quick navigation opens one workflow at a time and tracks the act
     "The workflow navigation must remain horizontally scrollable on narrow screens.");
   assert.equal(await nav.locator('button[data-dashboard-nav="execution-history"]').isVisible(), true);
 
-  await dashboardPage.evaluate(() => {
-    document.querySelector('details[data-dashboard-card="fixPipelinePanel"]').hidden = false;
+  const fixPipelineAvailability = await dashboardPage.evaluate(async () => {
+    const panel = document.querySelector('details[data-dashboard-card="fixPipelinePanel"]');
+    const shortcut = document.querySelector('.dashboard-workflow-nav button[data-dashboard-nav="fixPipelinePanel"]');
+    panel.hidden = false;
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    return { panelVisible: !panel.hidden, shortcutEnabled: !shortcut.disabled };
   });
-  await dashboardPage.waitForFunction(() =>
-    document.querySelector('.dashboard-workflow-nav button[data-dashboard-nav="fixPipelinePanel"]')?.disabled === false
-  );
-  assert.equal(await fixPipelineNav.isEnabled(), true,
+  assert.deepEqual(fixPipelineAvailability, { panelVisible: true, shortcutEnabled: true },
     "The Fix Pipeline shortcut must activate automatically when its panel becomes available.");
 });
