@@ -327,6 +327,10 @@ test("dashboard quick navigation opens one workflow at a time and tracks the act
   await nav.waitFor({ state: "visible" });
   assert.equal(await items.count(), 10, "Quick navigation must expose all ten dashboard sections.");
   assert.equal(await nav.getAttribute("aria-label"), "Dashboard workflow navigation");
+  const fixPipelineNav = nav.locator('button[data-dashboard-nav="fixPipelinePanel"]');
+  assert.equal(await fixPipelineNav.isDisabled(), true,
+    "Fix Pipeline remains visible in navigation but unavailable until its panel has work.");
+  assert.match(await fixPipelineNav.getAttribute("aria-label"), /not currently available/);
   assert.equal(await nav.locator('[aria-current="step"]').getAttribute("data-dashboard-nav"), "connect-chatgpt");
   assert.equal(await nav.locator(".dashboard-workflow-nav-counter").textContent(), "01 / 10");
   assert.equal(await nav.evaluate(element => getComputedStyle(element).position), "sticky");
@@ -346,4 +350,13 @@ test("dashboard quick navigation opens one workflow at a time and tracks the act
   assert.equal(await track.evaluate(element => element.scrollWidth > element.clientWidth), true,
     "The workflow navigation must remain horizontally scrollable on narrow screens.");
   assert.equal(await nav.locator('button[data-dashboard-nav="execution-history"]').isVisible(), true);
+
+  await dashboardPage.evaluate(() => {
+    document.querySelector('details[data-dashboard-card="fixPipelinePanel"]').hidden = false;
+  });
+  await dashboardPage.waitForFunction(() =>
+    document.querySelector('.dashboard-workflow-nav button[data-dashboard-nav="fixPipelinePanel"]')?.disabled === false
+  );
+  assert.equal(await fixPipelineNav.isEnabled(), true,
+    "The Fix Pipeline shortcut must activate automatically when its panel becomes available.");
 });

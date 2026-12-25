@@ -166,8 +166,7 @@ function initializeDashboardWorkflowNavigation() {
   const main = document.querySelector("main");
   if (!main) return;
 
-  const cards = Array.from(main.querySelectorAll(":scope > details.dashboard-card"))
-    .filter(card => !card.hidden);
+  const cards = Array.from(main.querySelectorAll(":scope > details.dashboard-card"));
   if (!cards.length) return;
 
   const labels = {
@@ -212,7 +211,14 @@ function initializeDashboardWorkflowNavigation() {
     button.type = "button";
     button.className = "dashboard-workflow-nav-item";
     button.dataset.dashboardNav = key;
-    button.setAttribute("aria-label", "Open " + label + " section");
+    button.dataset.dashboardLabel = label;
+    button.disabled = card.hidden;
+    button.title = card.hidden
+      ? "Available when Fix Pipeline tasks are created"
+      : "Open " + label + " section";
+    button.setAttribute("aria-label", card.hidden
+      ? label + " section is not currently available"
+      : "Open " + label + " section");
 
     const number = document.createElement("span");
     number.className = "dashboard-workflow-nav-number";
@@ -242,9 +248,19 @@ function initializeDashboardWorkflowNavigation() {
   });
 
   function syncActiveCard() {
-    const activeCard = cards.find(card => card.open);
+    const activeCard = cards.find(card => card.open && !card.hidden);
     const activeIndex = activeCard ? cards.indexOf(activeCard) : -1;
     buttons.forEach((button, index) => {
+      const card = cards[index];
+      const unavailable = card.hidden;
+      const label = button.dataset.dashboardLabel;
+      button.disabled = unavailable;
+      button.title = unavailable
+        ? "Available when Fix Pipeline tasks are created"
+        : "Open " + label + " section";
+      button.setAttribute("aria-label", unavailable
+        ? label + " section is not currently available"
+        : "Open " + label + " section");
       const active = index === activeIndex;
       button.classList.toggle("is-active", active);
       if (active) button.setAttribute("aria-current", "step");
@@ -256,6 +272,11 @@ function initializeDashboardWorkflowNavigation() {
   }
 
   cards.forEach(card => card.addEventListener("toggle", syncActiveCard));
+  const availabilityObserver = new MutationObserver(syncActiveCard);
+  cards.forEach(card => availabilityObserver.observe(card, {
+    attributes: true,
+    attributeFilter: ["hidden"]
+  }));
   nav.append(heading, track, counter);
   main.insertBefore(nav, cards[0]);
   syncActiveCard();
