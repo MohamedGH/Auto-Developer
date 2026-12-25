@@ -508,3 +508,90 @@ code { overflow-wrap: anywhere; }
 .process-tutorial-note{margin:10px 0 0;padding:9px 11px;border-left:3px solid #7288d8;border-radius:4px;background:#17243b;color:#c6d3ed;font-size:10px;line-height:1.55}
 @media(max-width:720px){.process-tutorial-steps{grid-template-columns:1fr}}
 @media(max-width:600px){.process-tutorial>summary{align-items:flex-start;padding:11px;gap:9px}.process-tutorial-icon{width:29px;height:29px}.process-tutorial-summary-copy strong{font-size:11px}.process-tutorial-summary-copy small{font-size:9px}.process-tutorial-count{font-size:9px}.process-tutorial-content{padding:9px}.process-tutorial-steps li{padding:10px}.process-tutorial-copy p{font-size:10px}}
+
+
+/* Sticky workflow navigation for fast movement between dashboard sections */
+.dashboard-workflow-nav {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 14px;
+  margin: 0 0 14px;
+  padding: 10px 13px;
+  border: 1px solid #354766;
+  border-radius: 13px;
+  background: rgba(13, 23, 41, .94);
+  box-shadow: 0 10px 26px #050a143d;
+  backdrop-filter: blur(14px);
+}
+.dashboard-workflow-nav-heading { display: grid; gap: 2px; min-width: 116px; }
+.dashboard-workflow-nav-heading .eyebrow { font-size: 9px; }
+.dashboard-workflow-nav-heading strong { color: #e4ecfc; font-size: 12px; white-space: nowrap; }
+.dashboard-workflow-nav-track {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  padding: 3px 2px 6px;
+  scrollbar-width: thin;
+  scrollbar-color: #53688f transparent;
+}
+.dashboard-workflow-nav-item {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 1px solid #354766;
+  border-radius: 9px;
+  background: #111d31;
+  color: #b6c4dc;
+  cursor: pointer;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.dashboard-workflow-nav-item:hover { border-color: #7185c9; background: #1a2945; }
+.dashboard-workflow-nav-item.is-active {
+  border-color: #8b9cff;
+  background: linear-gradient(135deg, #293d68, #1d2b49);
+  color: #f0f3ff;
+  box-shadow: inset 0 0 0 1px #8b9cff30;
+}
+.dashboard-workflow-nav-number {
+  color: #8799bd;
+  font: 800 9px/1 Segoe UI, Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+.dashboard-workflow-nav-item.is-active .dashboard-workflow-nav-number { color: #c9d2ff; }
+.dashboard-workflow-nav-icon { font-size: 13px; line-height: 1; }
+.dashboard-workflow-nav-label { font-weight: 700; }
+.dashboard-workflow-nav-counter {
+  min-width: 52px;
+  color: #b9c6e1;
+  font: 800 10px/1.2 Segoe UI, Arial, sans-serif;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.dashboard-card { scroll-margin-top: 92px; }
+@media (max-width: 850px) {
+  .dashboard-workflow-nav { grid-template-columns: minmax(0, 1fr) max-content; gap: 8px; }
+  .dashboard-workflow-nav-heading { display: none; }
+  .dashboard-workflow-nav-track { grid-column: 1; grid-row: 1; }
+  .dashboard-workflow-nav-counter { grid-column: 2; grid-row: 1; }
+}
+@media (max-width: 520px) {
+  .dashboard-workflow-nav { margin: 0 -2px 12px; padding: 8px 9px; border-radius: 10px; }
+  .dashboard-workflow-nav-item { min-height: 40px; padding: 8px 9px; gap: 6px; }
+  .dashboard-workflow-nav-label { font-size: 10px; }
+  .dashboard-workflow-nav-counter { min-width: 45px; font-size: 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dashboard-workflow-nav-track { scroll-behavior: auto; }
+}

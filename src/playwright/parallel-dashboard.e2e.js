@@ -315,3 +315,35 @@ test("Multi-Tab Execution tutorial explains the workflow and navigates to its pr
   );
   assert.equal(await promptCard.locator("#prompts").isVisible(), true);
 });
+
+
+test("dashboard quick navigation opens one workflow at a time and tracks the active section", async () => {
+  await dashboardPage.reload({ waitUntil: "domcontentloaded" });
+  await dashboardPage.waitForFunction(() => document.querySelector("#status")?.textContent === "IDLE");
+
+  const cards = dashboardPage.locator("main > details.dashboard-card");
+  const nav = dashboardPage.locator(".dashboard-workflow-nav");
+  const items = nav.locator("button[data-dashboard-nav]");
+  await nav.waitFor({ state: "visible" });
+  assert.equal(await items.count(), 10, "Quick navigation must expose all ten dashboard sections.");
+  assert.equal(await nav.getAttribute("aria-label"), "Dashboard workflow navigation");
+  assert.equal(await nav.locator('[aria-current="step"]').getAttribute("data-dashboard-nav"), "connect-chatgpt");
+  assert.equal(await nav.locator(".dashboard-workflow-nav-counter").textContent(), "01 / 10");
+  assert.equal(await nav.evaluate(element => getComputedStyle(element).position), "sticky");
+
+  await nav.locator('button[data-dashboard-nav="featureManagerPanel"]').click();
+  await dashboardPage.waitForFunction(() =>
+    document.querySelector('details[data-dashboard-card="featureManagerPanel"]')?.open === true &&
+    document.querySelector('details[data-dashboard-card="connect-chatgpt"]')?.open === false
+  );
+  assert.equal(await cards.evaluateAll(all => all.filter(card => card.open).length), 1,
+    "Quick navigation must preserve the single-open card rule.");
+  assert.equal(await nav.locator('[aria-current="step"]').getAttribute("data-dashboard-nav"), "featureManagerPanel");
+  assert.equal(await nav.locator(".dashboard-workflow-nav-counter").textContent(), "04 / 10");
+
+  await dashboardPage.setViewportSize({ width: 390, height: 844 });
+  const track = nav.locator(".dashboard-workflow-nav-track");
+  assert.equal(await track.evaluate(element => element.scrollWidth > element.clientWidth), true,
+    "The workflow navigation must remain horizontally scrollable on narrow screens.");
+  assert.equal(await nav.locator('button[data-dashboard-nav="execution-history"]').isVisible(), true);
+});

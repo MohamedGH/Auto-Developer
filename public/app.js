@@ -162,6 +162,107 @@ function initializeDashboardCards() {
 
 initializeDashboardCards();
 
+function initializeDashboardWorkflowNavigation() {
+  const main = document.querySelector("main");
+  if (!main) return;
+
+  const cards = Array.from(main.querySelectorAll(":scope > details.dashboard-card"))
+    .filter(card => !card.hidden);
+  if (!cards.length) return;
+
+  const labels = {
+    "connect-chatgpt": "Connect",
+    "browser-attach": "Browser",
+    parallelExecutionPanel: "Multi-Chat",
+    featureManagerPanel: "Feature Dev",
+    "analysis-panel": "Analysis",
+    "prompt-workspace": "Prompt queue",
+    "queue-panel": "Run queue",
+    fixPipelinePanel: "Fix Pipeline",
+    "chatgpt-debug-panel": "Diagnostics",
+    "execution-history": "History"
+  };
+
+  const nav = document.createElement("nav");
+  nav.className = "dashboard-workflow-nav";
+  nav.setAttribute("aria-label", "Dashboard workflow navigation");
+
+  const heading = document.createElement("div");
+  heading.className = "dashboard-workflow-nav-heading";
+  const eyebrow = document.createElement("span");
+  eyebrow.className = "eyebrow";
+  eyebrow.textContent = "WORKSPACE";
+  const title = document.createElement("strong");
+  title.textContent = "Quick navigation";
+  heading.append(eyebrow, title);
+
+  const track = document.createElement("div");
+  track.className = "dashboard-workflow-nav-track";
+  track.setAttribute("role", "group");
+  track.setAttribute("aria-label", "Open a dashboard section");
+
+  const counter = document.createElement("span");
+  counter.className = "dashboard-workflow-nav-counter";
+  counter.setAttribute("aria-live", "polite");
+
+  const buttons = cards.map((card, index) => {
+    const key = card.dataset.dashboardCard;
+    const label = labels[key] || card.querySelector(":scope > summary h2")?.textContent?.trim() || "Section " + (index + 1);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "dashboard-workflow-nav-item";
+    button.dataset.dashboardNav = key;
+    button.setAttribute("aria-label", "Open " + label + " section");
+
+    const number = document.createElement("span");
+    number.className = "dashboard-workflow-nav-number";
+    number.textContent = String(index + 1).padStart(2, "0");
+
+    const icon = document.createElement("span");
+    icon.className = "dashboard-workflow-nav-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = card.querySelector(":scope > summary .dashboard-card-icon")?.textContent || "•";
+
+    const text = document.createElement("span");
+    text.className = "dashboard-workflow-nav-label";
+    text.textContent = label;
+    button.append(number, icon, text);
+
+    button.addEventListener("click", () => {
+      cards.forEach(other => { other.open = other === card; });
+      syncActiveCard();
+      card.scrollIntoView({
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth",
+        block: "start"
+      });
+    });
+
+    track.append(button);
+    return button;
+  });
+
+  function syncActiveCard() {
+    const activeCard = cards.find(card => card.open);
+    const activeIndex = activeCard ? cards.indexOf(activeCard) : -1;
+    buttons.forEach((button, index) => {
+      const active = index === activeIndex;
+      button.classList.toggle("is-active", active);
+      if (active) button.setAttribute("aria-current", "step");
+      else button.removeAttribute("aria-current");
+    });
+    counter.textContent = activeIndex < 0
+      ? "Choose a section"
+      : String(activeIndex + 1).padStart(2, "0") + " / " + String(cards.length).padStart(2, "0");
+  }
+
+  cards.forEach(card => card.addEventListener("toggle", syncActiveCard));
+  nav.append(heading, track, counter);
+  main.insertBefore(nav, cards[0]);
+  syncActiveCard();
+}
+
+initializeDashboardWorkflowNavigation();
+
 function initializeDashboardTutorialNavigation() {
   document.querySelectorAll("[data-open-dashboard-card]").forEach(button => {
     button.addEventListener("click", () => {
