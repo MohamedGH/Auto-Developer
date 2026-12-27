@@ -177,8 +177,8 @@ test("dashboard bootstrap never contains escaped newline text between JavaScript
 
 
 test("dashboard loads the corrected application bundle with a cache-busting version", () => {
-  assert.ok(html.includes('<script src="/parallel-ui.js?v=parallel-ux-1"></script>'));
-  assert.ok(html.includes('<script src="/app.js?v=workflow-quick-nav-2"></script>'));
+  assert.ok(html.includes('<script src="/parallel-ui.js?v=multi-tab-headless-1"></script>'));
+  assert.ok(html.includes('<script src="/app.js?v=multi-tab-headless-1"></script>'));
 });
 
 
@@ -292,7 +292,7 @@ test("parallel dashboard warns about duplicate conversations and defaults to uni
   assert.ok(app.includes("preservePreviousSelection"));
   const helper = fs.readFileSync(path.join(root, "public", "parallel-ui.js"), "utf8");
   assert.ok(app.includes("selectParallelTabKeys("));
-  assert.match(helper, /selectedUrls\.size < 2/);
+  assert.match(helper, /selectedKeys\.size < 2/);
   assert.match(app, /hasDuplicateConversations/);
   assert.match(app, /Remove duplicate tabs pointing to the same ChatGPT conversation/);
 });
@@ -337,8 +337,8 @@ test("Multi-Tab Execution has a complete, actionable six-step in-card tutorial",
   const tutorial = html.slice(tutorialStart, tutorialEnd);
   assert.equal((tutorial.match(/class="process-tutorial-step-number"/g) || []).length, 6);
   for (const phrase of [
-    "Prepare separate ChatGPT conversations",
-    "Connect the browser",
+    "Sign in once",
+    "Create headless chats or connect existing tabs",
     "Load one general prompt per conversation",
     "Choose the conversations for this run",
     "Check the prompt assignment before starting",

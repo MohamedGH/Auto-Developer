@@ -55,7 +55,7 @@ test("allows distinct managed new-chat pages to share the ChatGPT home URL but s
   const duplicateConversation = tabs(2).map(tab => ({
     ...tab, url: "https://chatgpt.com/c/shared", isNewConversation: true
   }));
-  assert.throws(() => normalizeParallelTabs(duplicateConversation), /new conversation|plusieurs onglets/i);
+  assert.throws(() => normalizeParallelTabs(duplicateConversation), /new conversation|nouvelle conversation gérée|plusieurs onglets/i);
 
   const duplicateIndex = managedTabs.map(tab => ({ ...tab }));
   duplicateIndex[1].pageIndex = duplicateIndex[0].pageIndex;

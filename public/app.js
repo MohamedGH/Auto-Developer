@@ -1607,7 +1607,7 @@ $("startParallelBtn").addEventListener("click", async () => {
     const assignments = workers.map(worker =>
       (worker.tab && worker.tab.title || worker.id) + ": " + ((worker.itemIds || []).length ? "1 prompt assigned" : "no prompt")
     );
-    actionFeedback.textContent = "Parallel execution started · " + workers.length + " conversation(s) · " +
+    actionFeedback.textContent = "Parallel execution started successfully · " + workers.length + " conversation(s) · "
       (run && run.promptCount || 0) + " prompt(s) assigned. " + assignments.join(" | ");
     actionFeedback.className = "parallel-feedback success";
     setNotice("Multi-Chat démarré : un prompt affecté à chacune des " + workers.length + " conversations sélectionnées.", "success");

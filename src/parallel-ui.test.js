@@ -64,7 +64,7 @@ test("one-to-one prompt assignment preview matches the server without implying r
   assert.deepEqual(getAssignmentCounts(7, 3), [1, 1, 1]);
   assert.deepEqual(getAssignmentCounts(2, 8), [1, 1, 0, 0, 0, 0, 0, 0]);
   assert.deepEqual(getAssignmentCounts(7, 0), []);
-  assert.deepEqual(getAssignmentCounts(7, 99), [1, 1, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual(getAssignmentCounts(7, 99), [1, 1, 1, 1, 1, 1, 1, 0]);
 });
 
 test("headless new-chat pages may share the home URL only when they are distinct managed pages", () => {
@@ -146,7 +146,8 @@ test("conversation picker renders one tab card at a time with previous and next 
 
 test("parallel UI preserves selected conversations by canonical URL after tab indexes are refreshed", () => {
   const app = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "public", "app.js"), "utf8");
-  assert.ok(app.includes("const previousSelectedUrls = Array.from"));
+  assert.ok(app.includes("const previousSelectedKeys = Array.from"));
+  assert.ok(app.includes("const previousSelectedUrls = previousSelectedKeys.map"));
   assert.ok(app.includes("preservePreviousSelection"));
   assert.ok(app.includes("selectParallelTabKeys"));
 });
