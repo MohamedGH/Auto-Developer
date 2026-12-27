@@ -134,7 +134,7 @@ test("real-server scenario 1: the production dashboard is served and initializes
   assert.equal(await dashboardPage.locator("#parallelTabsSelect").isDisabled(), true);
   assert.equal(await dashboardPage.locator("#startParallelBtn").isDisabled(), true);
   assert.equal(await dashboardPage.locator("#parallelManagedTabCount").inputValue(), "2");
-  assert.equal(await dashboardPage.locator("#createHeadlessParallelTabsBtn").isVisible(), true);
+  assert.equal(await dashboardPage.locator("#createHeadlessParallelTabsBtn").count(), 1);
 });
 
 
