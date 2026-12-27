@@ -595,3 +595,14 @@ code { overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: reduce) {
   .dashboard-workflow-nav-track { scroll-behavior: auto; }
 }
+
+/* Managed headless Multi-Tab controls */
+.parallel-managed-tools{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:end;gap:12px;margin:14px 0 8px;padding:14px;border:1px solid #34445f;border-radius:10px;background:#101b2d}
+.parallel-managed-copy{min-width:0}
+.parallel-managed-copy strong{display:block;color:#e5edff;font-size:12px}
+.parallel-managed-copy p{margin-top:4px;font-size:11px;line-height:1.55}
+.parallel-managed-tools label{display:grid;gap:5px;color:#cbd8f3;font-size:11px;font-weight:700}
+.parallel-managed-tools select{min-width:145px;min-height:38px}
+.parallel-managed-tools button{min-height:38px;white-space:nowrap}
+.parallel-new-chat-label{display:inline-flex;align-self:start;margin-top:3px;padding:2px 6px;border:1px solid #3a587a;border-radius:999px;color:#b9d8ff;font-size:9px;font-weight:700}
+@media(max-width:760px){.parallel-managed-tools{grid-template-columns:1fr 1fr}.parallel-managed-copy{grid-column:1/-1}.parallel-managed-tools label{min-width:0}.parallel-managed-tools select{width:100%}.parallel-managed-tools button{grid-column:1/-1;width:100%;white-space:normal}}

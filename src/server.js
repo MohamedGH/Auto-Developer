@@ -3,6 +3,7 @@ const path = require("path");
 const fs = require("fs");
 const crypto = require("crypto");
 const { AutomationRunner, selectBrowserPage } = require("./automation");
+const { isRunnerConnected, selectRunnerPage, findRunnerPage } = require("./browser-session");
 const { CATEGORIES, prepareRepositoryAnalysis, readFileExcerpt, buildFixPrompt } = require("./analysis");
 const { applyUnifiedPatches, detectValidationCommands, runValidationCommands, verifyValidationWorkspaceIntegrity, buildRepairPrompt, applyRepairPatch, commitAndPush } = require("./fix-pipeline");
 const { normalizeFeatureRequests, createLocalFeatureProject, collectFeatureContext, buildFeaturePlanPrompt, buildFeatureImplementationPrompt, extractGithubPushReceipt, attachGithubRemote } = require("./features");
@@ -48,6 +49,7 @@ function defaultState() {
     status: "idle",
     browserStatus: "closed",
     browserMode: null,
+    browserHeadless: false,
     lastBrowserTab: null,
     queue: [],
     currentIndex: 0,
@@ -80,6 +82,7 @@ function loadState() {
 
     loaded.browserStatus = "closed";
     loaded.browserMode = null;
+    loaded.browserHeadless = false;
     const operationInterrupted = Boolean(loaded.activeOperation && loaded.activeOperation.status === "running");
     if (operationInterrupted) {
       loaded.activeOperation = {
@@ -2211,6 +2214,7 @@ app.post("/api/browser/attach", async (req, res) => {
     const selected = await runnerPromise;
     state.browserStatus = "ready";
     state.browserMode = "attached";
+    state.browserHeadless = false;
     state.lastBrowserTab = {
       mode: "cdp",
       endpoint: body.endpoint,
@@ -2251,8 +2255,9 @@ app.post("/api/browser/open", async (_req, res) => {
     await runnerPromise;
     state.browserStatus = "ready";
     state.browserMode = "managed";
+    state.browserHeadless = false;
     persist();
-    log({ type: "browser_connected", mode: "managed" });
+    log({ type: "browser_connected", mode: "managed", headless: false });
     res.json(publicState());
   } catch (error) {
     await runner.closeBrowser().catch(() => {});
@@ -2267,6 +2272,54 @@ app.post("/api/browser/open", async (_req, res) => {
   }
 });
 
+
+app.post("/api/browser/managed/tabs", async (req, res) => {
+  if (operationBusy()) {
+    return res.status(409).json({ error: "Stop the active execution before preparing managed headless conversations." });
+  }
+  if (runnerPromise) return res.status(409).json({ error: "A browser connection is already being changed." });
+
+  const count = Number(req.body && req.body.count);
+  if (!Number.isInteger(count) || count < 2 || count > 8) {
+    return res.status(400).json({ error: "Choose between 2 and 8 headless ChatGPT conversations." });
+  }
+  if (runner && runner.connectionMode && runner.connectionMode !== "managed") {
+    return res.status(409).json({ error: "Disconnect the external Chrome/Edge session before using the isolated headless profile." });
+  }
+
+  if (!runner) runner = new AutomationRunner({ state, persist, log, onFeaturePushed: verifyFeatureGithubPush });
+  state.browserStatus = "opening";
+  state.lastError = null;
+  persist();
+
+  const preparation = (async () => {
+    await runner.openHeadlessBrowser();
+    return runner.createManagedChatTabs(count);
+  })();
+  runnerPromise = preparation;
+  try {
+    const tabs = await preparation;
+    state.browserStatus = "ready";
+    state.browserMode = "managed";
+    state.browserHeadless = true;
+    state.lastError = null;
+    persist();
+    log({ type: "managed_headless_tabs_ready", count: tabs.length });
+    res.json({ tabs, state: publicState() });
+  } catch (error) {
+    await runner.closeBrowser().catch(() => {});
+    state.browserStatus = "error";
+    state.browserMode = null;
+    state.browserHeadless = false;
+    state.lastError = error.message;
+    persist();
+    log({ type: "managed_headless_tabs_error", message: error.message });
+    res.status(400).json({ error: error.message });
+  } finally {
+    if (runnerPromise === preparation) runnerPromise = null;
+  }
+});
+
 app.post("/api/browser/close", async (_req, res) => {
   if (operationBusy()) return res.status(409).json({ error: "Une autre opération est en cours. Arrêtez-la avant de fermer ChatGPT." });
   const closing = runner ? runner.closeBrowser() : Promise.resolve();
@@ -2275,6 +2328,7 @@ app.post("/api/browser/close", async (_req, res) => {
     await closing;
     state.browserStatus = "closed";
     state.browserMode = null;
+    state.browserHeadless = false;
     persist();
     log({ type: "browser_closed" });
     res.json(publicState());
@@ -2425,8 +2479,8 @@ async function executeParallelRun(parallelRunId, operationId, runtimes) {
 
 app.post("/api/parallel/start", async (req, res) => {
   if (operationBusy()) return res.status(409).json({ error: "Une autre opération est en cours. Terminez-la avant de lancer une file parallèle." });
-  if (!runner || !runner.browser || (typeof runner.browser.isConnected === "function" && !runner.browser.isConnected())) {
-    return res.status(409).json({ error: "Connectez d'abord Chrome/Edge avec l'extension Playwright ou le port de débogage, puis sélectionnez au moins deux onglets ChatGPT." });
+  if (!isRunnerConnected(runner)) {
+    return res.status(409).json({ error: "Connectez un navigateur externe ou créez des conversations dans le navigateur intégré headless avant de lancer Multi-Tab." });
   }
   if (state.parallelRun && ["interrupted", "stopped", "error"].includes(state.parallelRun.status)) {
     const integrity = getParallelRunIntegrity(state.parallelRun, state.queue);
@@ -2445,12 +2499,19 @@ app.post("/api/parallel/start", async (req, res) => {
     tabDetails = requestedTabs.map(selection => {
       const contextIndex = Number(selection && selection.contextIndex);
       const pageIndex = Number(selection && selection.pageIndex);
-      const selected = selectBrowserPage(runner.browser, contextIndex, pageIndex);
+      const selected = selectRunnerPage(runner, contextIndex, pageIndex);
       if (selected.page.isClosed()) throw new Error("Un onglet sélectionné est fermé. Actualisez la détection des conversations.");
       const actualUrl = selected.page.url();
       assertParallelTabUnchanged(selection && selection.expectedUrl, actualUrl);
       selectedBrowserPages.set(contextIndex + ":" + pageIndex, selected);
-      return { contextIndex, pageIndex, title: "", url: actualUrl };
+      return {
+        contextIndex, pageIndex, title: "", url: actualUrl,
+        isNewConversation: Boolean(
+          runner.connectionMode === "managed" &&
+          typeof runner.isManagedNewConversationPage === "function" &&
+          runner.isManagedNewConversationPage(selected.page)
+        )
+      };
     });
     for (let i = 0; i < tabDetails.length; i++) {
       const key = tabDetails[i].contextIndex + ":" + tabDetails[i].pageIndex;
@@ -2526,8 +2587,8 @@ app.post("/api/parallel/resume", async (_req, res) => {
   if (!integrity.valid) {
     return res.status(409).json({ error: "Reprise impossible : une ou plusieurs commandes affectées sont absentes ou dupliquées. Rechargez une nouvelle file pour supprimer cet état incohérent." });
   }
-  if (!runner || !runner.browser || (typeof runner.browser.isConnected === "function" && !runner.browser.isConnected())) {
-    return res.status(409).json({ error: "Reconnectez d'abord le navigateur et partagez les mêmes conversations ChatGPT." });
+  if (!isRunnerConnected(runner)) {
+    return res.status(409).json({ error: "Reconnectez le navigateur externe ou recréez les conversations headless avant de reprendre cette exécution." });
   }
   let selectedPages;
   try {
@@ -2555,7 +2616,7 @@ app.post("/api/parallel/resume", async (_req, res) => {
         record.finishedAt = record.finishedAt || recoveredAt;
         continue;
       }
-      const selected = findConnectedChatPage(runner.browser, record.tab.url);
+      const selected = findRunnerPage(runner, record.tab.url, record.tab.contextIndex, record.tab.pageIndex);
       selectedPages.push({ record, selected });
     }
     if (!selectedPages.length) {

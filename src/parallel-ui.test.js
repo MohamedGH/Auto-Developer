@@ -60,11 +60,30 @@ test("matches the backend 30,000-character prompt boundary", () => {
   assert.equal(summarizeParallelQueue(queue).oversizedPending, 1);
 });
 
-test("round-robin assignment preview matches the server distribution algorithm", () => {
-  assert.deepEqual(getAssignmentCounts(7, 3), [3, 2, 2]);
+test("one-to-one prompt assignment preview matches the server without implying round-robin processing", () => {
+  assert.deepEqual(getAssignmentCounts(7, 3), [1, 1, 1]);
   assert.deepEqual(getAssignmentCounts(2, 8), [1, 1, 0, 0, 0, 0, 0, 0]);
   assert.deepEqual(getAssignmentCounts(7, 0), []);
-  assert.deepEqual(getAssignmentCounts(7, 99), [1, 1, 1, 1, 1, 1, 1, 0]);
+  assert.deepEqual(getAssignmentCounts(7, 99), [1, 1, 1, 1, 1, 1, 1, 1]);
+});
+
+test("headless new-chat pages may share the home URL only when they are distinct managed pages", () => {
+  const tabs = Array.from({ length: 3 }, (_value, index) => ({
+    contextIndex: 0, pageIndex: index, url: "https://chatgpt.com/", isNewConversation: true
+  }));
+  assert.equal(require("../public/parallel-ui").hasUniqueParallelTabs(tabs), true);
+  assert.deepEqual(Array.from(selectParallelTabKeys(tabs, [], false)), ["0:0", "0:1"]);
+  assert.deepEqual(
+    Array.from(selectParallelTabKeys(tabs, ["https://chatgpt.com/"], true, ["0:1", "0:2"])),
+    ["0:1", "0:2"]
+  );
+  assert.equal(require("../public/parallel-ui").hasUniqueParallelTabs(
+    tabs.map(tab => ({ ...tab, isNewConversation: false }))
+  ), false);
+  assert.equal(require("../public/parallel-ui").hasUniqueParallelTabs([
+    { ...tabs[0], url: "https://chatgpt.com/c/shared" },
+    { ...tabs[1], url: "https://chatgpt.com/c/shared" }
+  ]), false);
 });
 
 test("unfinished-run detection considers only IDs assigned to the saved parallel run", () => {

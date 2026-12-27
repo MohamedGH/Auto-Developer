@@ -43,6 +43,25 @@ test("accepts two to eight distinct ChatGPT tabs", () => {
   assert.throws(() => normalizeParallelTabs(tabs(1)), /au moins deux conversations/i);
   assert.throws(() => normalizeParallelTabs(tabs(MAX_PARALLEL_WORKERS + 1)), /limite est de 8/i);
 });
+
+test("allows distinct managed new-chat pages to share the ChatGPT home URL but still rejects duplicate conversations", () => {
+  const managedTabs = tabs(3).map(tab => ({ ...tab, url: "https://chatgpt.com/", isNewConversation: true }));
+  assert.equal(normalizeParallelTabs(managedTabs).length, 3);
+  assert.equal(createParallelRun({ queue: queue(3), tabs: managedTabs }).workers.length, 3);
+
+  const unmarked = managedTabs.map(tab => ({ ...tab, isNewConversation: false }));
+  assert.throws(() => normalizeParallelTabs(unmarked), /same conversation|plusieurs onglets/i);
+
+  const duplicateConversation = tabs(2).map(tab => ({
+    ...tab, url: "https://chatgpt.com/c/shared", isNewConversation: true
+  }));
+  assert.throws(() => normalizeParallelTabs(duplicateConversation), /new conversation|plusieurs onglets/i);
+
+  const duplicateIndex = managedTabs.map(tab => ({ ...tab }));
+  duplicateIndex[1].pageIndex = duplicateIndex[0].pageIndex;
+  assert.throws(() => normalizeParallelTabs(duplicateIndex), /plusieurs fois/i);
+});
+
 test("rejects duplicate tab indexes, duplicate conversations and non-ChatGPT pages", () => {
   const duplicateIndex = tabs(); duplicateIndex[1].pageIndex = duplicateIndex[0].pageIndex;
   assert.throws(() => normalizeParallelTabs(duplicateIndex), /plusieurs fois/i);

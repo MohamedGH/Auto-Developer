@@ -23,6 +23,7 @@ function normalizeParallelTabs(tabs) {
   if (tabs.length > MAX_PARALLEL_WORKERS) throw new Error("La limite est de " + MAX_PARALLEL_WORKERS + " conversations simultanées.");
   const seenIndexes = new Set();
   const seenUrls = new Set();
+  const seenNewConversationUrls = new Set();
   return tabs.map((tab, index) => {
     const rawContextIndex = tab && tab.contextIndex;
     const rawPageIndex = tab && tab.pageIndex;
@@ -41,9 +42,20 @@ function normalizeParallelTabs(tabs) {
     if (!normalizedUrl) {
       throw new Error("L'onglet sélectionné n'est pas une conversation ChatGPT valide : utilisez une adresse HTTPS valide sur chatgpt.com ou chat.openai.com, sans identifiants ni port personnalisé.");
     }
-    if (seenUrls.has(normalizedUrl)) throw new Error("La même conversation ChatGPT est ouverte dans plusieurs onglets sélectionnés. Choisissez des conversations distinctes.");
+    const isNewConversation = tab.isNewConversation === true;
+    const isChatStartPage = new URL(normalizedUrl).pathname === "/";
+    if (isNewConversation && !isChatStartPage) {
+      throw new Error("Une nouvelle conversation gérée doit commencer sur la page d'accueil sécurisée de ChatGPT.");
+    }
+    if (seenUrls.has(normalizedUrl) && !(isNewConversation && seenNewConversationUrls.has(normalizedUrl))) {
+      throw new Error("La même conversation ChatGPT est ouverte dans plusieurs onglets sélectionnés. Choisissez des conversations distinctes.");
+    }
     seenUrls.add(normalizedUrl);
-    return { contextIndex, pageIndex, title: String(tab.title || "ChatGPT").slice(0, 180), url: String(tab.url), normalizedUrl };
+    if (isNewConversation) seenNewConversationUrls.add(normalizedUrl);
+    return {
+      contextIndex, pageIndex, title: String(tab.title || "ChatGPT").slice(0, 180),
+      url: String(tab.url), normalizedUrl, isNewConversation
+    };
   });
 }
 

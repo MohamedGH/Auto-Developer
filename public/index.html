@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0b1020">
   <title>Auto Developer</title>
-  <link rel="stylesheet" href="/style.css?v=workflow-quick-nav-1">
+  <link rel="stylesheet" href="/style.css?v=multi-tab-headless-1">
 </head>
 <body>
   <header class="topbar">
@@ -117,15 +117,15 @@
             <li>
               <span class="process-tutorial-step-number">01</span>
               <div class="process-tutorial-copy">
-                <strong>Prepare separate ChatGPT conversations</strong>
-                <p>Open 2–8 ChatGPT conversation tabs in the same Chrome or Edge browser. Sign in, and make sure every tab points to a different conversation. Duplicated tabs do not count as separate chats.</p>
+                <strong>Sign in once</strong>
+                <p>Click <strong>Open ChatGPT</strong> and sign in normally in Auto Developer's isolated browser profile. This session is reused by later headless runs. Do not automate or bypass MFA, CAPTCHA or account-security checks.</p>
               </div>
             </li>
             <li>
               <span class="process-tutorial-step-number">02</span>
               <div class="process-tutorial-copy">
-                <strong>Connect the browser</strong>
-                <p>Use the Playwright Extension and approve its browser prompt, or find open tabs, select a ChatGPT conversation and connect it. Wait until the connection flow verifies the tab.</p>
+                <strong>Create headless chats or connect existing tabs</strong>
+                <p>For fully managed execution, choose 2–8 chats above and click <strong>Create headless chats</strong>. Alternatively, use the Playwright Extension or CDP connection to select conversations already open in Chrome or Edge.</p>
               </div>
               <button class="secondary" type="button" data-open-dashboard-card="browser-attach">Open browser connection</button>
             </li>
@@ -162,6 +162,25 @@
           <p class="process-tutorial-note"><strong>Important:</strong> each selected conversation receives exactly one distinct prompt in this run. A new run is needed to process prompts left in the queue.</p>
         </div>
       </details>
+      <div class="parallel-managed-tools">
+        <div class="parallel-managed-copy">
+          <strong>Managed headless browser</strong>
+          <p>Sign in once in the visible Auto Developer browser, then create independent ChatGPT conversations without opening or selecting tabs manually.</p>
+        </div>
+        <label for="parallelManagedTabCount">New chats
+          <select id="parallelManagedTabCount">
+            <option value="2" selected>2 conversations</option>
+            <option value="3">3 conversations</option>
+            <option value="4">4 conversations</option>
+            <option value="5">5 conversations</option>
+            <option value="6">6 conversations</option>
+            <option value="7">7 conversations</option>
+            <option value="8">8 conversations</option>
+          </select>
+        </label>
+        <button class="primary" id="createHeadlessParallelTabsBtn" type="button">Create headless chats</button>
+      </div>
+      <p id="parallelManagedFeedback" class="parallel-feedback info" role="status" aria-live="polite">Sign in once using Open ChatGPT. Headless mode reuses that profile; MFA, CAPTCHA and security checks must be completed in the visible browser.</p>
       <select id="parallelTabsSelect" class="parallel-tabs-source" multiple size="6" disabled aria-label="Selected ChatGPT conversations"><option value="">Connect a browser or detect ChatGPT tabs first</option></select>
       <div class="parallel-card-toolbar">
         <button class="secondary" id="parallelCardPrev" type="button" disabled aria-label="Previous conversation">‹</button>
@@ -534,7 +553,7 @@
     </footer>
   </main>
 
-  <script src="/parallel-ui.js?v=parallel-ux-1"></script>
-  <script src="/app.js?v=workflow-quick-nav-2"></script>
+  <script src="/parallel-ui.js?v=multi-tab-headless-1"></script>
+  <script src="/app.js?v=multi-tab-headless-1"></script>
 </body>
 </html>

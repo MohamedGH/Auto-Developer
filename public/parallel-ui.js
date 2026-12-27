@@ -122,8 +122,38 @@
     };
   }
 
-  function selectParallelTabKeys(tabs, preferredUrls, preserveSelection) {
+  function isManagedNewChat(tab, url) {
+    if (!tab || tab.isNewConversation !== true) return false;
+    try {
+      return new URL(url).pathname === "/";
+    } catch {
+      return false;
+    }
+  }
+
+  function hasUniqueParallelTabs(tabs) {
+    const seenUrls = new Map();
+    const seenKeys = new Set();
+    for (const tab of Array.isArray(tabs) ? tabs : []) {
+      if (!tab || typeof tab !== "object") return false;
+      const key = String(tab.contextIndex) + ":" + String(tab.pageIndex);
+      const url = normalizeChatTabUrl(tab.url);
+      if (!url || seenKeys.has(key) || (tab.isNewConversation === true && !isManagedNewChat(tab, url))) return false;
+      seenKeys.add(key);
+      const previous = seenUrls.get(url) || [];
+      if (previous.length && !(isManagedNewChat(tab, url) && previous.every(item => isManagedNewChat(item, url)))) {
+        return false;
+      }
+      previous.push(tab);
+      seenUrls.set(url, previous);
+    }
+    return true;
+  }
+
+  function selectParallelTabKeys(tabs, preferredUrls, preserveSelection, preferredKeys) {
     const preferred = new Set((Array.isArray(preferredUrls) ? preferredUrls : [])
+      .map(value => String(value || "").trim()).filter(Boolean));
+    const preferredPageKeys = new Set((Array.isArray(preferredKeys) ? preferredKeys : [])
       .map(value => String(value || "").trim()).filter(Boolean));
     const selectedKeys = new Set();
     const selectedUrls = new Set();
@@ -131,8 +161,12 @@
       if (!tab || typeof tab !== "object") continue;
       const key = String(tab.contextIndex) + ":" + String(tab.pageIndex);
       const url = normalizeChatTabUrl(tab.url);
-      if (!url || selectedUrls.has(url)) continue;
-      if (preserveSelection ? preferred.has(url) : selectedUrls.size < 2) {
+      if (!url || selectedKeys.has(key)) continue;
+      if (selectedUrls.has(url) && !isManagedNewChat(tab, url)) continue;
+      const isPreferred = isManagedNewChat(tab, url)
+        ? preferredPageKeys.has(key)
+        : preferred.has(url);
+      if (preserveSelection ? isPreferred : selectedKeys.size < 2) {
         selectedKeys.add(key);
         selectedUrls.add(url);
       }
@@ -143,10 +177,7 @@
   function getAssignmentCounts(promptCount, workerCount) {
     const prompts = Math.max(0, Math.floor(Number(promptCount) || 0));
     const workers = Math.max(0, Math.min(MAX_PARALLEL_WORKERS, Math.floor(Number(workerCount) || 0)));
-    if (!workers) return [];
-    const counts = Array(workers).fill(0);
-    for (let index = 0; index < prompts; index++) counts[index % workers]++;
-    return counts;
+    return Array.from({ length: workers }, (_value, index) => index < prompts ? 1 : 0);
   }
 
   function hasIncompleteParallelRun(run, queue) {
@@ -167,6 +198,7 @@
 
   return {
     MAX_PARALLEL_WORKERS, MAX_PROMPT_LENGTH, summarizeParallelQueue,
-    getParallelRunIntegrity, selectParallelTabKeys, getAssignmentCounts, hasIncompleteParallelRun
+    getParallelRunIntegrity, selectParallelTabKeys, getAssignmentCounts, hasIncompleteParallelRun,
+    hasUniqueParallelTabs
   };
 });

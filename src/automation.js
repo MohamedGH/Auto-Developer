@@ -115,6 +115,8 @@ class AutomationRunner {
     this.page = null;
     this.userDataDir = path.join(__dirname, "..", "browser-profile");
     this.browserReady = false;
+    this.managedParallelPages = new Set();
+    this.managedNewConversationPages = new WeakSet();
   }
 
   beginRun() {
@@ -458,25 +460,33 @@ class AutomationRunner {
   }
 
     async openBrowser() {
-    return this.traceOperation("browser", "open_managed_browser", "Ouverture du navigateur intégré", () => this.openBrowserInternal(), {});
+    return this.traceOperation("browser", "open_managed_browser", "Ouverture du navigateur intégré", () => this.openBrowserInternal(false), { headless: false });
   }
 
-  async openBrowserInternal() {
-    if (this.context && this.page && !this.page.isClosed()) {
+  async openHeadlessBrowser() {
+    return this.traceOperation("browser", "open_managed_headless_browser", "Ouverture du navigateur intégré sans interface", () => this.openBrowserInternal(true), { headless: true });
+  }
+
+  async openBrowserInternal(headless = false) {
+    if (this.context && this.page && !this.page.isClosed() &&
+        this.connectionMode === "managed" && Boolean(this.state.browserHeadless) === Boolean(headless)) {
       await this.waitForComposer(15000);
       this.browserReady = true;
       return;
     }
 
-    if (this.context) await this.closeBrowser();
+    if (this.context || this.browser) await this.closeBrowserInternal();
     fs.mkdirSync(this.userDataDir, { recursive: true });
     try {
       this.connectionMode = "managed";
       this.context = await this.browserType.launchPersistentContext(this.userDataDir, {
-        headless: false,
+        headless: Boolean(headless),
         viewport: { width: 1440, height: 1000 }
       });
+      this.state.browserHeadless = Boolean(headless);
     } catch (error) {
+      this.connectionMode = null;
+      this.state.browserHeadless = false;
       if (/profile.*in use|process.*running|user data directory/i.test(error.message)) {
         throw new Error("The Auto Developer browser profile is already open. Close the other Auto Developer Chromium window and try again.");
       }
@@ -489,10 +499,82 @@ class AutomationRunner {
       waitUntil: "domcontentloaded",
       timeout: 60000
     });
-    console.log("ChatGPT browser opened. Complete sign-in manually when required.");
-    await this.waitForComposer(180000);
+    if (!headless) console.log("ChatGPT browser opened. Complete sign-in manually when required.");
+    try {
+      await this.waitForComposer(headless ? 30000 : 180000);
+    } catch (error) {
+      if (headless) {
+        throw new Error("The saved ChatGPT session is not ready for headless use. Open ChatGPT visibly, complete sign-in or any security check manually, then create the headless chats again. " + error.message);
+      }
+      throw error;
+    }
     this.browserReady = true;
-    this.log({ type: "browser_ready", url: this.page.url() });
+    this.state.browserHeadless = Boolean(headless);
+    this.state.browserMode = "managed";
+    this.state.browserStatus = "ready";
+    this.persist();
+    this.log({ type: "browser_ready", mode: "managed", headless: Boolean(headless), url: this.page.url() });
+  }
+
+  isManagedNewConversationPage(page) {
+    return Boolean(page && this.managedNewConversationPages.has(page));
+  }
+
+  async createManagedChatTabs(count) {
+    const requested = Number(count);
+    if (!Number.isInteger(requested) || requested < 2 || requested > 8) {
+      throw new Error("Choose between 2 and 8 headless ChatGPT conversations.");
+    }
+    if (this.connectionMode !== "managed" || !this.context || !this.browserReady) {
+      throw new Error("Open the integrated ChatGPT browser before creating managed conversations.");
+    }
+    if (!this.state.browserHeadless) {
+      throw new Error("Switch the integrated browser to headless mode before creating managed conversations.");
+    }
+
+    for (const previousPage of this.managedParallelPages) {
+      if (previousPage && !previousPage.isClosed()) await previousPage.close().catch(() => {});
+    }
+    this.managedParallelPages.clear();
+    this.managedNewConversationPages = new WeakSet();
+
+    const pages = [];
+    try {
+      for (let index = 0; index < requested; index++) {
+        const page = await this.context.newPage();
+        this.configureContext(this.context, page);
+        pages.push(page);
+        this.managedParallelPages.add(page);
+      }
+      const composerSelector = '[data-testid="prompt-textarea"], div[contenteditable="true"][data-testid], textarea[placeholder], textarea, [contenteditable="true"][role="textbox"]';
+      await Promise.all(pages.map(async (page, index) => {
+        await page.goto("https://chatgpt.com/", { waitUntil: "domcontentloaded", timeout: 60000 });
+        if (!normalizeChatConversationUrl(page.url())) {
+          throw new Error("Headless conversation " + (index + 1) + " was redirected outside ChatGPT.");
+        }
+        await page.locator(composerSelector).first().waitFor({ state: "visible", timeout: 30000 });
+        this.managedNewConversationPages.add(page);
+      }));
+      const currentPages = this.context.pages();
+      const tabs = [];
+      for (const [index, page] of pages.entries()) {
+        tabs.push({
+          contextIndex: 0,
+          pageIndex: currentPages.indexOf(page),
+          title: await page.title().catch(() => "New ChatGPT conversation"),
+          url: page.url(),
+          isNewConversation: true
+        });
+        if (tabs[index].pageIndex < 0) throw new Error("A newly created headless conversation could not be found in the browser context.");
+      }
+      this.log({ type: "managed_headless_tabs_created", count: tabs.length, tabs });
+      return tabs;
+    } catch (error) {
+      await Promise.all(pages.map(page => page.isClosed() ? Promise.resolve() : page.close().catch(() => {})));
+      this.managedParallelPages.clear();
+      this.managedNewConversationPages = new WeakSet();
+      throw new Error("Could not prepare all headless ChatGPT conversations. " + error.message);
+    }
   }
 
     async closeBrowser() {
@@ -509,6 +591,9 @@ class AutomationRunner {
     this.browser = null;
     this.connectionMode = null;
     this.browserEndpoint = null;
+    this.state.browserHeadless = false;
+    this.managedParallelPages.clear();
+    this.managedNewConversationPages = new WeakSet();
 
     if (["cdp", "extension"].includes(connectionMode) && browser) {
       // Disconnect only. The Chrome/Edge process and its tabs stay open.

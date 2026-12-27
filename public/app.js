@@ -727,8 +727,9 @@ function renderParallelTabCard() {
   const preview = prompt ? String(prompt.text || "").trim() : "No pending prompt available for this conversation.";
   const excerpt = preview.length > 420 ? preview.slice(0, 417) + "…" : preview;
   host.innerHTML = '<div class="parallel-tab-card-head"><div class="parallel-tab-card-title"><strong>' +
-    escapeHtml(tab.title || "ChatGPT conversation") + '</strong><small>' + escapeHtml(tab.url || "") +
-    '</small></div><span class="task-status ' + (selected ? "completed" : "pending") + '">' +
+    escapeHtml(tab.title || "ChatGPT conversation") + '</strong>' +
+    (tab.isNewConversation ? '<span class="parallel-new-chat-label">New headless chat</span>' : '') +
+    '<small>' + escapeHtml(tab.url || "") + '</small></div><span class="task-status ' + (selected ? "completed" : "pending") + '">' +
     (selected ? "Selected" : "Not selected") + '</span></div><div class="parallel-tab-card-prompt">' +
     escapeHtml(excerpt) + '</div><div class="parallel-tab-card-actions"><small>' +
     (selected ? "This conversation receives one prompt in this run." : "Select this conversation to assign it one prompt.") +
@@ -755,8 +756,10 @@ function renderParallelTabCard() {
 function populateChatGptTabs(tabs, options = {}) {
   const select = $("browserTabSelect");
   const parallelSelect = $("parallelTabsSelect");
-  const previousSelectedUrls = Array.from(parallelSelect.selectedOptions || []).map(option => {
-    const previousTab = detectedChatTabs.find(tab => tab.contextIndex + ":" + tab.pageIndex === option.value);
+  const previousSelectedKeys = Array.from(parallelSelect.selectedOptions || [])
+    .map(option => option.value).filter(Boolean);
+  const previousSelectedUrls = previousSelectedKeys.map(key => {
+    const previousTab = detectedChatTabs.find(tab => tab.contextIndex + ":" + tab.pageIndex === key);
     return normalizeChatTabUrl(previousTab && previousTab.url);
   }).filter(Boolean);
   const preservePreviousSelection = parallelSelectionInitialized;
@@ -778,9 +781,12 @@ function populateChatGptTabs(tabs, options = {}) {
     updateBrowserFlow("review", "error", "Browser scan completed, but no ChatGPT conversation tabs were found.", "No ChatGPT tabs found");
     return 0;
   }
-  const selectedKeys = window.AutoDeveloperParallelUI.selectParallelTabKeys(
-    chatTabs, previousSelectedUrls, preservePreviousSelection
-  );
+  const availableCount = window.AutoDeveloperParallelUI.selectParallelTabKeys(chatTabs, [], false).size;
+  const selectedKeys = options.selectAll
+    ? new Set(chatTabs.map(tab => tab.contextIndex + ":" + tab.pageIndex))
+    : window.AutoDeveloperParallelUI.selectParallelTabKeys(
+        chatTabs, previousSelectedUrls, preservePreviousSelection, previousSelectedKeys
+      );
   chatTabs.forEach(tab => {
     const label = (tab.title || "ChatGPT") + " — " + (tab.url || "");
     const value = tab.contextIndex + ":" + tab.pageIndex;
@@ -789,9 +795,8 @@ function populateChatGptTabs(tabs, options = {}) {
     parallelOption.selected = selectedKeys.has(value);
     parallelSelect.add(parallelOption);
   });
-  const uniqueUrls = new Set(chatTabs.map(tab => normalizeChatTabUrl(tab.url)).filter(Boolean));
-  parallelSelect.disabled = uniqueUrls.size < 2;
-  parallelSelectionInitialized = preservePreviousSelection || uniqueUrls.size >= 2;
+  parallelSelect.disabled = availableCount < 2;
+  parallelSelectionInitialized = preservePreviousSelection || availableCount >= 2 || Boolean(options.selectAll);
   const rememberedIndex = rememberedTabIndex(chatTabs);
   if (rememberedIndex >= 0) {
     select.selectedIndex = rememberedIndex;
@@ -819,8 +824,7 @@ function updateParallelSelectionFeedback() {
   const selected = Array.from(select.selectedOptions).filter(option => option.value);
   const tabByKey = new Map(detectedChatTabs.map(tab => [tab.contextIndex + ":" + tab.pageIndex, tab]));
   const selectedTabs = selected.map(option => tabByKey.get(option.value));
-  const selectedUrls = selectedTabs.map(tab => normalizeChatTabUrl(tab && tab.url));
-  const hasDuplicateConversations = selectedUrls.some(url => !url) || new Set(selectedUrls).size !== selectedUrls.length;
+  const hasDuplicateConversations = !window.AutoDeveloperParallelUI.hasUniqueParallelTabs(selectedTabs);
   const queue = lastState && Array.isArray(lastState.queue) ? lastState.queue : [];
   const queueSummary = window.AutoDeveloperParallelUI.summarizeParallelQueue(queue);
   const runIntegrity = window.AutoDeveloperParallelUI.getParallelRunIntegrity(lastState && lastState.parallelRun, queue);
@@ -833,7 +837,7 @@ function updateParallelSelectionFeedback() {
   const interrupted = Boolean(parallelRun &&
     ["interrupted", "stopped", "error"].includes(parallelRun.status) &&
     window.AutoDeveloperParallelUI.hasIncompleteParallelRun(parallelRun, queue));
-  const uniqueAvailable = new Set(detectedChatTabs.map(tab => normalizeChatTabUrl(tab.url)).filter(Boolean)).size;
+  const uniqueAvailable = window.AutoDeveloperParallelUI.selectParallelTabKeys(detectedChatTabs, [], false).size;
   let message = selected.length + " conversation(s) selected · " + pending + " valid general prompt(s) pending.";
   let ready = true;
 
@@ -1034,11 +1038,30 @@ function render(state) {
   $("started").textContent = state.startedAt ? new Date(state.startedAt).toLocaleString() : "—";
 
   const browserStatus = state.browserStatus || "closed";
-  $("browserStatus").textContent = browserStatus === "ready" ? (["attached","extension"].includes(state.browserMode) ? "Existing browser connected" : "ChatGPT ready") :
-    browserStatus === "selecting" ? "Choose a shared tab…" :
-    browserStatus === "opening" ? "Opening browser…" :
-    browserStatus === "error" ? "Browser error" : "Browser closed";
-  $("openBrowserBtn").disabled = active || ["opening","selecting","ready"].includes(browserStatus);
+  $("browserStatus").textContent = browserStatus === "ready"
+    ? (state.browserMode === "managed" && state.browserHeadless ? "Headless ChatGPT ready" :
+      ["attached","extension"].includes(state.browserMode) ? "Existing browser connected" : "ChatGPT ready")
+    : browserStatus === "selecting" ? "Choose a shared tab…"
+    : browserStatus === "opening" ? "Opening browser…"
+    : browserStatus === "error" ? "Browser error" : "Browser closed";
+  const headlessManagedReady = browserStatus === "ready" && state.browserMode === "managed" && state.browserHeadless;
+  $("openBrowserBtn").textContent = headlessManagedReady ? "Switch to visible sign-in browser" : "Open ChatGPT";
+  $("openBrowserBtn").disabled = active || ["opening","selecting"].includes(browserStatus) ||
+    (browserStatus === "ready" && !headlessManagedReady);
+  const createHeadlessButton = $("createHeadlessParallelTabsBtn");
+  if (createHeadlessButton) {
+    createHeadlessButton.disabled = active || parallelActionBusy ||
+      (browserStatus === "ready" && state.browserMode !== "managed");
+    createHeadlessButton.textContent = headlessManagedReady ? "Recreate headless chats" : "Create headless chats";
+  }
+  const managedFeedback = $("parallelManagedFeedback");
+  if (managedFeedback) {
+    managedFeedback.textContent = headlessManagedReady
+      ? "Headless session ready. The new conversations reuse the signed-in Auto Developer profile."
+      : state.browserMode && state.browserMode !== "managed"
+        ? "An external browser is connected. Disconnect it before using the isolated headless profile."
+        : "Sign in once using Open ChatGPT. Headless mode reuses that profile; MFA, CAPTCHA and security checks must be completed in the visible browser.";
+  }
   $("closeBrowserBtn").disabled = active || !["ready","selecting"].includes(browserStatus);
   const hasInterruptedFeature = queue.some(item => ["feature", "feature_plan"].includes(item.kind) && item.status === "interrupted");
   $("startBtn").disabled = active || !queue.length || browserStatus !== "ready" || failed > 0 ||
@@ -1478,6 +1501,37 @@ $("closeBrowserBtn").addEventListener("click", async () => {
   }
 });
 
+
+$("createHeadlessParallelTabsBtn").addEventListener("click", async () => {
+  if (parallelActionBusy) return;
+  if (lastState && lastState.browserHeadless &&
+      detectedChatTabs.some(tab => tab.isNewConversation) &&
+      !confirm("Recreate the managed headless conversations? The current generated pages will be closed, but saved ChatGPT conversations are not deleted.")) return;
+  const count = Number($("parallelManagedTabCount").value);
+  if (!Number.isInteger(count) || count < 2 || count > 8) {
+    setNotice("Choose between 2 and 8 headless chats.", "warning");
+    return;
+  }
+  parallelActionBusy = true;
+  updateParallelSelectionFeedback();
+  const feedback = $("parallelManagedFeedback");
+  feedback.textContent = "Opening the isolated headless profile and preparing " + count + " new ChatGPT conversations…";
+  try {
+    const result = await api("/api/browser/managed/tabs", { count });
+    render(result.state);
+    populateChatGptTabs(result.tabs, { selectAll: true });
+    feedback.textContent = result.tabs.length + " headless conversations are ready and selected. Each will receive one distinct prompt.";
+    setNotice(result.tabs.length + " headless ChatGPT conversations ready. Review the prompt assignment before starting.", "success");
+  } catch (error) {
+    feedback.textContent = error.message;
+    setNotice(error.message, "error");
+    refreshState();
+  } finally {
+    parallelActionBusy = false;
+    updateParallelSelectionFeedback();
+  }
+});
+
 $("parallelTabsSelect").addEventListener("change", () => {
   parallelSelectionInitialized = true;
   renderParallelTabCard();
@@ -1512,16 +1566,8 @@ async function runParallelControl(url, confirmation) {
 
 $("selectParallelTabsBtn").addEventListener("click", () => {
   const select = $("parallelTabsSelect");
-  const usedUrls = new Set();
-  Array.from(select.options).forEach(option => { option.selected = false; });
-  for (const option of Array.from(select.options)) {
-    const tab = detectedChatTabs.find(item => item.contextIndex + ":" + item.pageIndex === option.value);
-    const url = normalizeChatTabUrl(tab && tab.url);
-    if (!url || usedUrls.has(url)) continue;
-    option.selected = true;
-    usedUrls.add(url);
-    if (usedUrls.size === 2) break;
-  }
+  const preferredKeys = window.AutoDeveloperParallelUI.selectParallelTabKeys(detectedChatTabs, [], false);
+  Array.from(select.options).forEach(option => { option.selected = preferredKeys.has(option.value); });
   parallelSelectionInitialized = true;
   renderParallelTabCard();
   updateParallelSelectionFeedback();
@@ -1561,10 +1607,10 @@ $("startParallelBtn").addEventListener("click", async () => {
     const assignments = workers.map(worker =>
       (worker.tab && worker.tab.title || worker.id) + ": " + ((worker.itemIds || []).length ? "1 prompt assigned" : "no prompt")
     );
-    actionFeedback.textContent = "Parallel execution started successfully · " + workers.length + " conversation(s) · " +
-      (run && run.promptCount || 0) + " prompt(s). " + assignments.join(" | ");
+    actionFeedback.textContent = "Parallel execution started · " + workers.length + " conversation(s) · " +
+      (run && run.promptCount || 0) + " prompt(s) assigned. " + assignments.join(" | ");
     actionFeedback.className = "parallel-feedback success";
-    setNotice("Multi-Chat démarré : un prompt envoyé à chacune des " + workers.length + " conversations sélectionnées.", "success");
+    setNotice("Multi-Chat démarré : un prompt affecté à chacune des " + workers.length + " conversations sélectionnées.", "success");
   } catch (error) {
     actionFeedback.textContent = "Start failed: " + error.message + " No parallel run was confirmed. Review the selection and queue, then try again.";
     actionFeedback.className = "parallel-feedback error";

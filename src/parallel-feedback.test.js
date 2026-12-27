@@ -94,3 +94,25 @@ test("parallel controls only appear for valid running or paused run states", () 
   assert.ok(app.includes('resumePausedButton.hidden = run.status !== "paused"'));
   assert.ok(app.includes('stopButton.hidden = !["running", "paused"].includes(run.status)'));
 });
+
+
+test("Multi-Tab offers managed headless conversation creation and an accessible status", () => {
+  assert.match(html, /id="parallelManagedTabCount"/);
+  assert.match(html, /id="createHeadlessParallelTabsBtn"/);
+  assert.match(html, /id="parallelManagedFeedback"[^>]*role="status"[^>]*aria-live="polite"/);
+  assert.match(app, /\/api\/browser\/managed\/tabs/);
+  assert.match(app, /Switch to visible sign-in browser/);
+  assert.match(app, /populateChatGptTabs\(result\.tabs, \{ selectAll: true \}\)/);
+});
+
+test("managed headless sessions count as connected for parallel start and resume", () => {
+  const server = fs.readFileSync(path.join(__dirname, "server.js"), "utf8");
+  assert.match(server, /isRunnerConnected\(runner\)/);
+  assert.match(server, /selectRunnerPage\(runner, contextIndex, pageIndex\)/);
+  assert.match(server, /findRunnerPage\(runner, record\.tab\.url/);
+});
+
+test("multi-tab assignment copy never reports a prompt as sent before the worker confirms it", () => {
+  assert.match(app, /prompt assigned/);
+  assert.doesNotMatch(app, /un prompt envoyé à chacune/);
+});

@@ -133,6 +133,20 @@ test("real-server scenario 1: the production dashboard is served and initializes
   assert.match(await dashboardPage.title(), /Auto Developer/i);
   assert.equal(await dashboardPage.locator("#parallelTabsSelect").isDisabled(), true);
   assert.equal(await dashboardPage.locator("#startParallelBtn").isDisabled(), true);
+  assert.equal(await dashboardPage.locator("#parallelManagedTabCount").inputValue(), "2");
+  assert.equal(await dashboardPage.locator("#createHeadlessParallelTabsBtn").isVisible(), true);
+});
+
+
+test("real-server scenario 2a: managed headless tab creation rejects invalid counts before launching Chromium", async () => {
+  for (const count of [1, 9, 2.5]) {
+    const result = await post("/api/browser/managed/tabs", { count });
+    assert.equal(result.response.status, 400, result.payload.error || result.raw);
+    assert.match(result.payload.error || "", /between 2 and 8/i);
+  }
+  const state = await getState();
+  assert.equal(state.browserStatus, "closed");
+  assert.equal(state.browserMode, null);
 });
 
 test("real-server scenario 2: protected API routes reject requests without the local session token", async () => {

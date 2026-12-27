@@ -35,6 +35,18 @@ Open [http://127.0.0.1:3210](http://127.0.0.1:3210).
 The browser is opened separately from the queue. This allows you to choose the target conversation before any prompt is sent.
 
 
+## Headless Multi-Tab Execution (v1.26)
+
+Multi-Tab Execution can now manage its own ChatGPT conversations in headless Chromium. The Auto Developer dashboard stays visible while the ChatGPT pages run in the background.
+
+1. Click **Open ChatGPT** once and sign in in the visible, isolated Auto Developer browser profile.
+2. Complete any MFA, CAPTCHA or account-security check yourself in that visible browser.
+3. In **Multi-Tab Execution**, choose 2–8 chats and click **Create headless chats**. Auto Developer switches the same persistent profile to headless mode and creates separate ChatGPT pages automatically.
+4. Load at least one general prompt per chat, review the one-to-one assignment, and start the run. The app creates one worker per distinct page and reports progress per conversation.
+5. Use **Switch to visible sign-in browser** whenever the saved session needs manual attention. The browser profile is not copied or exposed to the dashboard.
+
+Headless mode uses the dedicated `browser-profile/` directory, not the user's default Chrome profile. A browser context can be opened by only one process at a time; close another Auto Developer Chromium session before reopening the same profile. Existing Chrome/Edge tabs through Playwright Extension or CDP remain supported as an alternative.
+
 ## Connect to an existing Chrome or Edge browser (v1.6)
 
 For the normal Chrome/Edge profile (including your existing signed-in session), install the [official Playwright Extension](https://chromewebstore.google.com/detail/playwright-extension/mmlmfjhmonkocbjadbfplnigmagldckm). In Auto Developer, choose Chrome or Edge and click **Connect using Playwright Extension**. Approve the connection and share the ChatGPT tab in the browser prompt. Then select that tab in Auto Developer and click **Connect selected tab**. This does not require a separate profile or remote-debugging port.
