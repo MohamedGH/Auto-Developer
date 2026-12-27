@@ -307,7 +307,7 @@ test("parallel selection uses the same queue eligibility and unfinished-run rule
   assert.ok(app.includes("summarizeParallelQueue(queue)"));
   assert.ok(app.includes("hasIncompleteParallelRun(parallelRun, queue)"));
   assert.ok(app.includes("hasIncompleteParallelRun(run, queue)"));
-  assert.ok(html.includes('<script src="/parallel-ui.js?v=parallel-ux-1"></script>'));
+  assert.ok(html.includes('<script src="/parallel-ui.js?v=multi-tab-headless-1"></script>'));
   assert.ok(require("node:fs").readFileSync(path.join(root, "package.json"), "utf8").includes("node --check public/parallel-ui.js"));
 });
 
